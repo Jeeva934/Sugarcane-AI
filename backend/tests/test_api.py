@@ -337,6 +337,73 @@ def test_gemini_weather_guidance_uses_farm_weather_and_saved_language(client, mo
     assert captured["recent_weather"] == recent_weather
 
 
+def test_batch_weather_guidance_returns_all_diseases_in_one_provider_call(client, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    import app.api.routes as routes
+
+    observed_at = datetime(2026, 10, 31, 4, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(
+        routes,
+        "fetch_current_weather",
+        lambda farm, db: SimpleNamespace(
+            observed_at=observed_at,
+            temperature_mean=29.5,
+            relative_humidity=84.5,
+            dew_point=25.8,
+            precipitation=5.0,
+            wind_speed=6.0,
+        ),
+    )
+    monkeypatch.setattr(
+        routes,
+        "fetch_recent_weather_context",
+        lambda farm, end_at: {"available_days": 7, "days": []},
+    )
+    captured = {}
+    diseases = ("Mosaic", "RedRot", "Rust", "Yellow", "Wilt")
+
+    def fake_guidance_batch(**kwargs):
+        captured.update(kwargs)
+        return [
+            {
+                "disease_class": disease,
+                "risk_level": "moderate",
+                "risk_reason": "Weather screening reason.",
+                "summary": f"Screening for {disease}.",
+                "weather_effect": "Recent humidity may warrant monitoring.",
+                "actions": ["Inspect the field."],
+                "watch_for": ["Unusual symptoms."],
+                "limitations": "Weather does not confirm disease.",
+            }
+            for disease in diseases
+        ]
+
+    monkeypatch.setattr(routes, "generate_weather_guidance_batch", fake_guidance_batch)
+    register(client)
+    client.patch("/api/v1/auth/me", json={"preferred_language": "ta"})
+    farm = client.post(
+        "/api/v1/farms",
+        json={"name": "Batch weather field", "latitude": 10.5, "longitude": 78.2},
+    ).json()
+
+    response = client.post(
+        "/api/v1/weather/guidance/all",
+        json={"farm_id": farm["id"], "grass_age": "90 days"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["results"]) == 5
+    assert {item["disease_class"] for item in data["results"]} == set(diseases)
+    assert all(item["status"] == "generated" for item in data["results"])
+    assert captured["language_code"] == "ta"
+    assert captured["weather"]["relative_humidity_pct"] == 84.5
+    assert captured["location"] == {"latitude": 10.5, "longitude": 78.2}
+
+
 def test_gemini_weather_guidance_requires_backend_key(client, monkeypatch):
     import app.api.routes as routes
 

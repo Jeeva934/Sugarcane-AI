@@ -105,6 +105,15 @@ class WeatherGuidanceRequest(BaseModel):
     grass_age: str | None = None
 
 
+class WeatherGuidanceBatchRequest(BaseModel):
+    farm_id: str
+    language_code: Literal[
+        "en", "hi", "bn", "te", "mr", "ta", "ur", "gu",
+        "kn", "or", "ml", "pa", "as", "mai", "sa", "ks",
+    ] | None = None
+    grass_age: str | None = None
+
+
 class WeatherMeasurementsOut(BaseModel):
     temperature_c: float | None
     relative_humidity_pct: float | None

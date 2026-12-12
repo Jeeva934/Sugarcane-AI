@@ -157,6 +157,95 @@
   border: 1px solid #86efac;
 }
 
+.risk-results-groups,
+.risk-disease-list {
+  display: grid;
+  gap: 14px;
+}
+.risk-band-section {
+  margin-top: 12px;
+}
+.risk-band-section h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.risk-band-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.risk-band-pill.high {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+.risk-band-pill.moderate {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+.risk-band-pill.low {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+.risk-band-pill.insufficient_data {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+.risk-disease-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 16px;
+}
+.risk-disease-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.risk-disease-heading h3 {
+  margin: 0 0 5px;
+  font-size: 16px;
+}
+.risk-disease-heading strong {
+  font-size: 13px;
+  color: #334155;
+}
+.shap-toggle {
+  margin: 12px 0;
+}
+.shap-toggle summary {
+  cursor: pointer;
+  color: #315d40;
+  font-size: 12px;
+  font-weight: 700;
+}
+.disease-guidance {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #dce8dd;
+  border-radius: 8px;
+  background: #f8fbf7;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.disease-guidance h4 {
+  margin: 10px 0 5px;
+  color: #1e293b;
+}
+.disease-guidance ul {
+  margin: 5px 0 12px;
+  padding-left: 20px;
+}
+
 .weather-badge {
   display: inline-flex;
   align-items: center;
@@ -204,22 +293,70 @@
 .bar-fill.moderate { background: #f59e0b; }
 .bar-fill.low { background: #10b981; }
 
-.shap-list {
+.shap-chart {
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 12px;
   margin-top: 12px;
 }
-.shap-item {
+.shap-chart-heading,
+.shap-chart-label,
+.shap-chart-axis {
   display: flex;
   justify-content: space-between;
-  padding: 6px 0;
-  border-bottom: 1px dashed #e2e8f0;
+  gap: 12px;
+}
+.shap-chart-heading {
+  align-items: baseline;
+  color: #334155;
   font-size: 13px;
 }
-.shap-item:last-child {
+.shap-chart-heading span,
+.shap-chart-axis {
+  color: #64748b;
+  font-size: 11px;
+}
+.shap-chart-axis {
+  margin: 12px 0 4px;
+}
+.shap-chart-axis span:last-child {
+  text-align: right;
+}
+.shap-chart-row {
+  padding: 8px 0;
+  border-bottom: 1px dashed #e2e8f0;
+}
+.shap-chart-row:last-child {
   border-bottom: none;
+}
+.shap-chart-label {
+  align-items: center;
+  color: #334155;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.shap-chart-track {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(to right, #e2e8f0 49.7%, #94a3b8 49.7%, #94a3b8 50.3%, #e2e8f0 50.3%);
+}
+.shap-chart-bar {
+  position: absolute;
+  top: 1px;
+  height: 8px;
+  transition: width 0.3s ease;
+}
+.shap-chart-bar.positive {
+  left: 50%;
+  background: #ef4444;
+  border-radius: 0 4px 4px 0;
+}
+.shap-chart-bar.negative {
+  right: 50%;
+  background: #10b981;
+  border-radius: 4px 0 0 4px;
 }
 .shap-inc {
   color: #dc2626;

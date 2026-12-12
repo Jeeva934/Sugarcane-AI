@@ -112,6 +112,69 @@ def test_generate_weather_guidance_sends_observation_and_validates_json(monkeypa
     assert result["actions"] == ["Walk the field and scout."]
 
 
+def test_generate_weather_guidance_batch_uses_one_request_and_validates_all_diseases(monkeypatch):
+    request_data = {"calls": 0}
+    diseases = ["Mosaic", "RedRot", "Rust", "Yellow", "Wilt"]
+    response_text = json.dumps({
+        "results": [
+            {
+                "disease_class": disease,
+                "risk_level": "moderate",
+                "risk_reason": "Weather screening reason.",
+                "summary": f"Screening for {disease}.",
+                "weather_effect": "Humidity may warrant monitoring.",
+                "actions": ["Inspect the field."],
+                "watch_for": ["Unusual symptoms."],
+                "limitations": "Weather does not confirm disease.",
+            }
+            for disease in diseases
+        ]
+    })
+
+    class MockResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": response_text}]}}]}
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, *, headers, json):
+            request_data["calls"] += 1
+            request_data["body"] = json
+            return MockResponse()
+
+    monkeypatch.setattr(guidance_service.httpx, "Client", MockClient)
+    results = guidance_service.generate_weather_guidance_batch(
+        api_key="test-key",
+        model="gemini-test",
+        language_code="ta",
+        observed_at=datetime(2026, 10, 31, 4, 0, tzinfo=timezone.utc),
+        freshness="current",
+        weather={"relative_humidity_pct": 84.5},
+        location={"latitude": 10.5, "longitude": 78.2},
+        recent_weather={"available_days": 7, "days": []},
+        crop_variety="Co 86032",
+        growth_stage="Tillering",
+        soil_ph=6.4,
+        knowledge={},
+    )
+
+    assert request_data["calls"] == 1
+    assert request_data["body"]["generationConfig"]["responseSchema"] == guidance_service.BATCH_RESPONSE_SCHEMA
+    assert {result["disease_class"] for result in results} == set(diseases)
+    assert all(result["risk_level"] == "moderate" for result in results)
+
+
 def test_prompt_only_includes_selected_disease_context_and_not_red_rot_prevention():
     prompt = guidance_service._prompt(
         language="Tamil",

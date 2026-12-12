@@ -25,7 +25,11 @@ inference requires both `IMAGE_MODEL_PATH` and
 experimental class, uncalibrated softmax scores, model version, and a warning.
 It saves prediction metadata but not the uploaded image, and includes a
 Grad-CAM++ heatmap when it can be generated. These outputs are not independently
-field-validated diagnoses; see
+field-validated diagnoses. The UI treats results as uncertain unless the top
+score is at least 0.75, its margin over the next class is at least 0.35, and
+predictive entropy is at most 1.80 bits. These are conservative review gates,
+not calibrated confidence thresholds; uncertain results do not receive
+disease-specific advice. See
 [ML workflow](../ml/README.md).
 
 The development-only `POST /demo/fusion/predict` route combines the

@@ -31,11 +31,17 @@ from app.schemas import (
     UserCreate,
     UserOut,
     UserPreferences,
+    WeatherGuidanceBatchRequest,
     WeatherGuidanceOut,
     WeatherGuidanceRequest,
 )
 from app.services.image_classifier import ImageModelUnavailable, classify_image
-from app.services.gemini_weather_guidance import WeatherGuidanceError, generate_weather_guidance, generate_risk_age_guidance
+from app.services.gemini_weather_guidance import (
+    WeatherGuidanceError,
+    generate_weather_guidance,
+    generate_weather_guidance_batch,
+    generate_risk_age_guidance,
+)
 from app.services.synthetic_demo_predictor import (
     SyntheticDemoUnavailable,
     run_synthetic_fusion_demo,
@@ -473,6 +479,112 @@ def analyze_weather_guidance(
     }
 
 
+@router.post("/weather/guidance/all")
+def analyze_all_weather_guidance(
+    payload: WeatherGuidanceBatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not settings.gemini_api_key.strip():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "gemini_not_configured",
+                "message": "AI weather guidance is not configured. Set GEMINI_API_KEY on the backend.",
+            },
+        )
+
+    farm = owned_farm(payload.farm_id, user, db)
+    if farm.latitude is None or farm.longitude is None:
+        raise HTTPException(status_code=422, detail="Add confirmed farm coordinates before requesting weather guidance.")
+
+    fresh_observation = fetch_current_weather(farm, db)
+    observation = fresh_observation or (cached_weather(farm.id, db, limit=1) or [None])[0]
+    if observation is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "weather_unavailable", "message": "No current or cached weather observation is available."},
+        )
+
+    language_code = payload.language_code or user.preferred_language
+    knowledge_language = "ta" if language_code == "ta" else "en"
+    disease_classes = ("Mosaic", "RedRot", "Rust", "Yellow", "Wilt")
+    knowledge_entries = db.scalars(select(DiseaseKnowledge).where(
+        DiseaseKnowledge.disease_class.in_(disease_classes),
+        DiseaseKnowledge.language_code == knowledge_language,
+        DiseaseKnowledge.is_published.is_(True),
+    ))
+    knowledge = {
+        entry.disease_class: {
+            "display_name": entry.display_name,
+            "symptoms": entry.symptoms,
+            "monitoring_guidance": entry.monitoring_guidance,
+        }
+        for entry in knowledge_entries
+    }
+    weather_data = {
+        "temperature_c": observation.temperature_mean,
+        "relative_humidity_pct": observation.relative_humidity,
+        "dew_point_c": observation.dew_point,
+        "rainfall_mm": observation.precipitation,
+        "wind_speed_kmh": observation.wind_speed,
+    }
+    if all(value is None for value in weather_data.values()):
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "weather_measurements_unavailable", "message": "Saved weather data has no usable measurements."},
+        )
+    recent_weather = fetch_recent_weather_context(farm, observation.observed_at)
+
+    try:
+        results = generate_weather_guidance_batch(
+            api_key=settings.gemini_api_key.strip(),
+            model=settings.gemini_model,
+            language_code=language_code,
+            observed_at=observation.observed_at,
+            freshness="current" if fresh_observation else "cached",
+            weather=weather_data,
+            location={"latitude": farm.latitude, "longitude": farm.longitude},
+            recent_weather=recent_weather,
+            crop_variety=farm.crop_variety,
+            growth_stage=farm.growth_stage,
+            soil_ph=farm.soil_ph,
+            knowledge=knowledge,
+            grass_age=payload.grass_age,
+        )
+    except WeatherGuidanceError as exc:
+        if exc.code in {"provider_timeout", "provider_unavailable", "provider_rate_limited"}:
+            logger.warning(
+                "Gemini batch weather guidance failed with code %s (provider HTTP status: %s, message: %s).",
+                exc.code,
+                exc.provider_status_code or "unavailable",
+                exc.provider_message or "no provider message",
+            )
+            status_code = 429 if exc.code == "provider_rate_limited" else 503
+            raise HTTPException(
+                status_code=status_code,
+                detail={"code": exc.code, "message": "AI weather guidance is temporarily unavailable. Try again later."},
+            ) from exc
+        logger.warning("Gemini batch weather guidance returned invalid output (%s).", exc.code)
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "invalid_ai_response", "message": "AI weather guidance could not be validated. Try again."},
+        ) from exc
+
+    metadata = {
+        "status": "generated",
+        "model": settings.gemini_model,
+        "weather_observed_at": observation.observed_at,
+        "weather_freshness": "current" if fresh_observation else "cached",
+        "weather_history_days": recent_weather["available_days"],
+        "weather_measurements": weather_data,
+    }
+    return {
+        **metadata,
+        "results": [{**metadata, **result} for result in results],
+    }
+
+
 @router.post("/disease-observations", status_code=status.HTTP_201_CREATED)
 def create_disease_observation(
     payload: DiseaseObservationCreate,
@@ -750,7 +862,10 @@ async def diagnose(
         classifier_model_version=result["model_version"],
         processing_time_ms=result["processing_time_ms"],
         status="experimental",
-        uncertainty_reason="Uncalibrated output; independent field validation and calibration are incomplete.",
+        uncertainty_reason=(
+            result.get("uncertainty", {}).get("reason")
+            or "Uncalibrated output; independent field validation and calibration are incomplete."
+        ),
     )
     db.add(record)
     db.flush()

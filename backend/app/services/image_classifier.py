@@ -183,6 +183,32 @@ def assess_image_quality(image: Image.Image) -> dict:
         return {"is_acceptable": True, "quality_warnings": []}
 
 
+def assess_prediction_uncertainty(scores: list[float], ranked: list[dict]) -> dict:
+    entropy = float(-np.sum(np.array(scores) * np.log2(np.clip(scores, 1e-9, 1.0))))
+    top_score = ranked[0]["uncalibrated_score"]
+    second_score = ranked[1]["uncalibrated_score"] if len(ranked) > 1 else 0.0
+    margin = float(top_score - second_score)
+    is_high_confidence = top_score >= 0.75 and margin >= 0.35 and entropy <= 1.80
+    is_uncertain = not is_high_confidence
+
+    if margin < 0.35:
+        reason = f"Model classes are too close to distinguish reliably (margin {margin * 100:.1f}%)."
+    elif top_score < 0.75:
+        reason = f"The top model score ({top_score * 100:.1f}%) is below the conservative review threshold."
+    elif entropy > 1.80:
+        reason = "The model score distribution remains uncertain."
+    else:
+        reason = None
+
+    return {
+        "is_uncertain": is_uncertain,
+        "predictive_entropy": round(entropy, 3),
+        "margin_to_second": round(margin, 3),
+        "confidence_level": "high" if is_high_confidence else "low / uncertain",
+        "reason": reason,
+    }
+
+
 def classify_image(image_bytes: bytes) -> dict:
     if not settings.enable_experimental_image_model:
         raise ImageModelUnavailable("Experimental image inference is disabled.")
@@ -215,26 +241,7 @@ def classify_image(image_bytes: bytes) -> dict:
     predicted_class = ranked[0]["disease_class"]
     pred_idx = class_names.index(predicted_class)
 
-    # Uncertainty handling
-    scores_arr = np.array(scores)
-    entropy = float(-np.sum(scores_arr * np.log2(np.clip(scores_arr, 1e-9, 1.0))))
-    top_score = ranked[0]["uncalibrated_score"]
-    second_score = ranked[1]["uncalibrated_score"] if len(ranked) > 1 else 0.0
-    margin = float(top_score - second_score)
-    is_uncertain = (top_score < 0.40) or (margin < 0.10) or (entropy > 1.80)
-    
-    uncertainty_info = {
-        "is_uncertain": is_uncertain,
-        "predictive_entropy": round(entropy, 3),
-        "margin_to_second": round(margin, 3),
-        "confidence_level": "high" if top_score >= 0.75 and margin >= 0.35 else ("moderate" if not is_uncertain else "low / uncertain"),
-        "reason": (
-            f"Close competition between {ranked[0]['disease_class']} and {ranked[1]['disease_class']} (margin {margin*100:.1f}%)."
-            if margin < 0.10 else (
-                f"Low top-class probability ({top_score*100:.1f}%)." if top_score < 0.40 else None
-            )
-        )
-    }
+    uncertainty_info = assess_prediction_uncertainty(scores, ranked)
 
     # Compute Grad-CAM++ heatmap overlay
     heatmap_b64 = compute_gradcam_overlay(torch, model, preprocess, image, pred_idx)

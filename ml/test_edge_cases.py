@@ -24,7 +24,7 @@ if sys.stdout.encoding != 'utf-8':
     except Exception:
         pass
 
-from app.services.image_classifier import assess_image_quality, classify_image
+from app.services.image_classifier import assess_image_quality, assess_prediction_uncertainty, classify_image
 from app.db.session import SessionLocal
 from app.models import DiseaseKnowledge
 
@@ -153,17 +153,34 @@ def _run_unsupported_and_degraded_images():
     uniform_scores = np.array([0.20, 0.20, 0.20, 0.20, 0.20])
     entropy_uniform = float(-np.sum(uniform_scores * np.log2(np.clip(uniform_scores, 1e-9, 1.0))))
     margin_uniform = float(uniform_scores[0] - uniform_scores[1])
-    is_uncertain_uniform = bool((uniform_scores[0] < 0.40) or (margin_uniform < 0.10) or (entropy_uniform > 1.80))
+    class_names = ("Healthy", "Mosaic", "RedRot", "Rust", "Yellow")
+    uniform_ranked = [
+        {"disease_class": name, "uncalibrated_score": float(score)}
+        for name, score in zip(class_names, uniform_scores)
+    ]
+    is_uncertain_uniform = assess_prediction_uncertainty(uniform_scores.tolist(), uniform_ranked)["is_uncertain"]
     print(f"Uniform distribution entropy: {entropy_uniform:.3f} bits (Uncertain: {is_uncertain_uniform})")
     assert is_uncertain_uniform is True
     assert entropy_uniform > 2.0
     assert margin_uniform == 0.0
 
+    # Moderate top score remains a candidate, not a diagnosis.
+    moderate_scores = np.array([0.68, 0.12, 0.08, 0.07, 0.05])
+    moderate_ranked = [
+        {"disease_class": name, "uncalibrated_score": float(score)}
+        for name, score in zip(class_names, moderate_scores)
+    ]
+    assert assess_prediction_uncertainty(moderate_scores.tolist(), moderate_ranked)["is_uncertain"] is True
+
     # Confident distribution
     confident_scores = np.array([0.95, 0.02, 0.01, 0.01, 0.01])
     entropy_confident = float(-np.sum(confident_scores * np.log2(np.clip(confident_scores, 1e-9, 1.0))))
     margin_confident = float(confident_scores[0] - confident_scores[1])
-    is_uncertain_confident = bool((confident_scores[0] < 0.40) or (margin_confident < 0.10) or (entropy_confident > 1.80))
+    confident_ranked = [
+        {"disease_class": name, "uncalibrated_score": float(score)}
+        for name, score in zip(class_names, confident_scores)
+    ]
+    is_uncertain_confident = assess_prediction_uncertainty(confident_scores.tolist(), confident_ranked)["is_uncertain"]
     print(f"Confident distribution entropy: {entropy_confident:.3f} bits (Uncertain: {is_uncertain_confident})")
     assert is_uncertain_confident is False
     assert margin_confident >= 0.90

@@ -227,6 +227,10 @@ export type WeatherGuidance = {
   limitations: string;
 };
 
+export type WeatherGuidanceBatch = {
+  results: WeatherGuidance[];
+};
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
