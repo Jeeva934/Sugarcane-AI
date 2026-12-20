@@ -7,10 +7,10 @@ All application endpoints use `/api/v1`.
 |---|---|
 | Auth | `POST /auth/register`, `/auth/login`, `/auth/logout`; `GET /auth/me`; `PATCH /auth/me` |
 | Farms | `GET/POST /farms`; `GET/PATCH/DELETE /farms/{farm_id}` |
-| Weather | `GET /weather/current?farm_id=...`, `GET /weather/history?farm_id=...`, `GET /weather/trends?farm_id=...`, `POST /weather/refresh?farm_id=...`, `POST /weather/guidance` |
+| Weather | `GET /weather/current?farm_id=...`, `GET /weather/history?farm_id=...`, `GET /weather/trends?farm_id=...`, `POST /weather/refresh?farm_id=...`, `POST /weather/guidance`, `POST /weather/guidance/all` |
 | Risk | `POST /risk/predict`, `GET /risk/history`, `GET /risk/{prediction_id}`, `GET /risk/{prediction_id}/explanation` |
-| Image diagnosis | `POST /diagnosis/predict` (multipart `file`, optional `farm_id` query); `GET /diagnosis/history`, `GET /diagnosis/{diagnosis_id}`, `GET /diagnosis/{diagnosis_id}/heatmap` |
-| Synthetic demonstration | `POST /demo/fusion/predict` (development only; multipart `file` and `farm_id`) |
+| Image diagnosis | `POST /diagnosis/predict` (multipart `file`, `consent_to_external_processing=true`, optional `language_code`, optional `farm_id` query); `GET /diagnosis/history`, `GET /diagnosis/{diagnosis_id}`, legacy `GET /diagnosis/{diagnosis_id}/heatmap` |
+| Synthetic demonstration | `POST /demo/fusion/predict` (development only; multipart `file` and `farm_id`); `GET /demo/ale/{disease_class}` (development only) |
 | Knowledge | `GET /knowledge/diseases?language=en|ta`, `GET /knowledge/diseases/{disease_class}?language=en|ta` |
 | Admin | `GET /admin/models`, `POST /admin/knowledge`, `PATCH /admin/knowledge/{knowledge_id}`, `GET /admin/data-quality` |
 | Health | `GET /health/live`, `GET /health/ready` |
@@ -18,21 +18,31 @@ All application endpoints use `/api/v1`.
 Authentication uses an HttpOnly, SameSite session cookie. Configure secure
 cookies and HTTPS in production. `/auth/forgot-password` is omitted until an
 email delivery provider and token lifecycle are configured. Image diagnosis
-returns `503` with a structured unavailability code by default. Experimental
-inference requires both `IMAGE_MODEL_PATH` and
-`ENABLE_EXPERIMENTAL_IMAGE_MODEL=true`, plus the optional dependencies in
-`ml/requirements.txt`. When enabled, `POST /diagnosis/predict` returns an
-experimental class, uncalibrated softmax scores, model version, and a warning
-when the result passes its uncertainty review gates. Uncertain results return
-no disease class or score and are not saved as disease predictions. Prediction
-metadata is saved, not the uploaded image; a Grad-CAM++ heatmap is included
-when it can be generated. These outputs are not independently field-validated
-diagnoses. The UI treats results as uncertain unless the top score is at least
-0.75, its margin over the next class is at least 0.35, and predictive entropy
-is at most 1.80 bits. These are conservative review gates, not calibrated
-confidence thresholds; uncertain results do not receive disease-specific
-advice. See
-[ML workflow](../ml/README.md).
+requires a backend `GEMINI_API_KEY` and explicit per-upload consent via
+`consent_to_external_processing=true`; images are sent to Google Gemini and
+are not stored by this application. The backend strips image metadata and
+resizes the image before sending it. The API returns a structured subject
+assessment, qualitative model-reported confidence, explanation, visible
+signs, and cautious next steps in the requested `language_code`. A disease
+class is returned only when Gemini identifies a sugarcane leaf and reports a
+high- or medium-confidence class from Healthy, Mosaic, RedRot, Rust, or Yellow;
+medium-confidence results are presented as possible, preliminary findings.
+Unrelated, unclear, or low-confidence images receive no disease class or
+disease-specific advice.
+When the optional local model disagrees with a medium-confidence result, the
+local model's top class is shown only as a low-confidence candidate, and the
+conflicting visual explanation and actions are withheld.
+Published symptom descriptions for these classes are supplied as comparison
+context; only symptoms visible in the uploaded image should drive a result.
+Diagnosis metadata is saved by default; pass `save_to_history=false` for
+language-only reanalysis. When the experimental local image model is enabled
+and configured, a Grad-CAM++ overlay is returned only if its predicted class
+matches the displayed result. This overlay visualizes the local model's focus,
+not Gemini's reasoning, and is not proof of a diagnosis; uploaded images and
+overlays are not stored. Results are preliminary and not field-validated;
+confirm symptoms with an agricultural expert before treatment. Gemini remains
+fallible, so this behavior does not guarantee perfect rejection of unrelated
+images.
 
 `GET /weather/trends?farm_id=...` returns daily temperature, humidity, and
 rainfall estimates for the previous seven days from Open-Meteo. The frontend
@@ -48,19 +58,28 @@ signals and must not guide farm decisions. Wilt is omitted from fusion because
 the current image classifier has no Wilt class. YOLO is not run because no
 bounding-box dataset or trained detector artifact is available.
 
+`GET /demo/ale/{disease_class}` returns one of the five precomputed synthetic
+ALE charts and mean-absolute TreeSHAP feature importances for the Weather &
+Disease page. Both describe synthetic model behavior; they are not real weather
+trends, disease observations, or farm-specific predictions, and are hidden in
+production.
+
 The demonstration route is disabled in production.
 
-`POST /weather/guidance` accepts `{ "farm_id": "...", "disease_class": "RedRot" }`
-and an optional supported `language_code`. It requires an authenticated user,
-a farm with GPS coordinates, an available current or cached weather observation,
-and a backend `GEMINI_API_KEY`. The selected language is used when supplied;
-otherwise, the user's saved interface language is used. The response includes
-the current weather readings, the count of recent weather days used, and a
-validated preliminary environmental risk screening with reasons and safe
-monitoring actions. The backend retrieves up to seven previous days of hourly
-weather estimates from Open-Meteo and summarizes it by day. These gridded
-provider estimates are not on-farm sensor measurements. Exact farm GPS coordinates,
-weather, selected disease, and saved crop/soil details are sent to Gemini; the
-UI discloses this before the action. This is not a validated disease model,
-diagnosis, or forecast. Keep the Gemini key in the backend environment; never
-put it in frontend configuration.
+`POST /weather/guidance` accepts one `disease_class`; `POST /weather/guidance/all`
+screens Mosaic, RedRot, Rust, Yellow, and Wilt separately. Both require an
+authenticated user, a farm with GPS coordinates, available current or cached
+weather, and a backend `GEMINI_API_KEY`. The selected language is used when
+supplied; otherwise, the user's saved interface language is used. Guidance uses
+current temperature, humidity, rainfall, wind, and up to seven previous days of
+Open-Meteo estimates, plus crop and soil context. The batch prompt requires
+disease-specific weather support before assigning moderate/high suitability
+and includes only safe, non-chemical prevention context. The UI highlights
+moderate/high levels and collapses low or insufficient-data results.
+
+These are qualitative weather-suitability categories, not calibrated disease
+probabilities, diagnoses, or forecasts; weather alone cannot establish pathogen
+presence. Open-Meteo values are gridded estimates, not on-farm sensor readings.
+Farm GPS, weather, selected diseases, and saved crop/soil details are sent to
+Gemini; the UI discloses this before the action. Keep the key in the backend
+environment; never put it in frontend configuration.

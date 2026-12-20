@@ -7,8 +7,10 @@ flowchart LR
   API --> Services[Farm, weather, knowledge, history services]
   Services --> DB[(SQLite)]
   Weather[Open-Meteo current conditions] --> Services
+  API -->|image only after per-upload consent| Gemini[Gemini multimodal leaf screening]
+  Gemini --> API
   API -. explicit unavailable until validated artifacts .-> Risk[XGBoost / SHAP / ALE adapter]
-  API -. explicit unavailable until validated artifacts .-> Image[YOLO / EfficientNetV2 / Grad-CAM++ adapter]
+  API -. development demonstration only .-> Image[Experimental EfficientNetV2 classifier]
 ```
 
 The environmental and image modules are separate for real inference. The
@@ -22,6 +24,18 @@ available, and the evaluated crop pipeline was rejected for field inference.
 Wilt is also omitted from the fused ranking because the image classifier has no
 matching Wilt class.
 
+The normal `POST /diagnosis/predict` path uses the configured Gemini model after
+the user explicitly consents to image transfer. It returns a disease class only
+for high- or medium-confidence sugarcane-leaf assessments; medium-confidence
+classes are marked as possible, preliminary findings. Unrelated, unclear, and
+low-confidence images receive no disease class. Uploaded image bytes are not
+stored by the application. If the experimental local image model is enabled
+and configured, a disagreement with a medium-confidence result changes the
+displayed class to the local model's low-confidence top candidate and withholds
+the conflicting explanation/actions. A Grad-CAM++ overlay is returned only
+when its class agrees with the displayed result; it visualizes the local
+model's focus, not Gemini's reasoning, and is not stored.
+
 External weather data is fetched only for a farm whose user supplied
 coordinates; provider failure falls back to visibly cached observations and
 does not imply freshness.
@@ -30,9 +44,9 @@ does not imply freshness.
 
 Implemented: account registration/login/logout, secure cookie sessions,
 user-owned farms, current Open-Meteo observation retrieval and caching, reviewed
-knowledge CRUD API, bounded upload validation, rate limiting, health checks,
-history persistence, audit logging, account deletion, and explicit
-model-unavailable responses.
+knowledge CRUD API, bounded upload validation, consented Gemini leaf screening,
+rate limiting, health checks, history persistence, audit logging, account
+deletion, and explicit model-unavailable responses for unconfigured services.
 
 Not implemented: validated environmental-risk inference, YOLO detector inference, production late fusion,
 historical weather backfill, persistent image/object storage, password reset,

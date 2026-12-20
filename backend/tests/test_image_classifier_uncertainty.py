@@ -21,6 +21,7 @@ def test_moderate_top_match_is_reported_as_uncertain():
     assert result["is_uncertain"] is True
     assert result["confidence_level"] == "low / uncertain"
     assert "conservative review threshold" in result["reason"]
+    assert result["reason_code"] == "score_below_threshold"
 
 
 def test_strongly_separated_top_match_passes_uncertainty_gate():
@@ -31,3 +32,4 @@ def test_strongly_separated_top_match_passes_uncertainty_gate():
     assert result["is_uncertain"] is False
     assert result["confidence_level"] == "high"
     assert result["reason"] is None
+    assert result["reason_code"] is None

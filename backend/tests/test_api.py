@@ -124,37 +124,24 @@ def test_upload_content_is_validated_not_just_extension(client):
     assert response.status_code == 415
 
 
-def test_uncertain_image_result_does_not_expose_a_disease_prediction(client, monkeypatch, tmp_path):
+def test_uncertain_gemini_image_is_not_saved_as_a_disease_label(client, monkeypatch):
     from io import BytesIO
 
     import app.api.routes as routes
     from PIL import Image
 
     register(client)
-    artifact = tmp_path / "model.pt"
-    artifact.write_bytes(b"test artifact marker")
-    monkeypatch.setattr(routes.settings, "image_model_path", str(artifact))
-    monkeypatch.setattr(routes.settings, "enable_experimental_image_model", True)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
     monkeypatch.setattr(
         routes,
-        "classify_image",
-        lambda raw: {
-            "status": "experimental",
-            "predicted_class": "Healthy",
-            "uncalibrated_score": 0.72,
-            "alternative_predictions": [],
-            "model_version": "test-version",
-            "processing_time_ms": 1,
-            "explanation": None,
-            "warning": "Not a confirmed diagnosis.",
-            "saved_to_history": False,
-            "uncertainty": {
-                "is_uncertain": True,
-                "predictive_entropy": 1.4,
-                "margin_to_second": 0.1,
-                "confidence_level": "low / uncertain",
-                "reason": "The top model score is below the conservative review threshold.",
-            },
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "sugarcane_leaf",
+            "condition": "uncertain",
+            "confidence": "low",
+            "explanation": "The leaf is not clear enough to distinguish symptoms.",
+            "visible_signs": [],
+            "recommended_actions": [],
         },
     )
     buffer = BytesIO()
@@ -163,12 +150,13 @@ def test_uncertain_image_result_does_not_expose_a_disease_prediction(client, mon
     response = client.post(
         "/api/v1/diagnosis/predict",
         files={"file": ("leaf.jpg", buffer.getvalue(), "image/jpeg")},
+        data={"consent_to_external_processing": "true", "language_code": "en"},
     )
     assert response.status_code == 200
     assert response.json()["status"] == "uncertain"
+    assert response.json()["image_type"] == "sugarcane_leaf"
     assert response.json()["predicted_class"] is None
     assert response.json()["uncalibrated_score"] is None
-    assert response.json()["alternative_predictions"] == []
     assert response.json()["saved_to_history"] is True
     history = client.get("/api/v1/diagnosis/history")
     assert history.status_code == 200
@@ -178,26 +166,233 @@ def test_uncertain_image_result_does_not_expose_a_disease_prediction(client, mon
     assert history.json()[0]["confidence"] is None
 
 
-def test_experimental_model_file_is_not_used_without_opt_in(client, monkeypatch, tmp_path):
-    import app.api.routes as routes
+def test_medium_confidence_leaf_candidate_is_shown_as_possible(client, monkeypatch):
+    from io import BytesIO
 
+    import app.api.routes as routes
+    from PIL import Image
+
+    register(client)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(routes.settings, "enable_experimental_image_model", False)
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "sugarcane_leaf",
+            "condition": "Rust",
+            "confidence": "medium",
+            "explanation": "Small orange-brown spots are visible on the leaf.",
+            "visible_signs": ["Orange-brown spots"],
+            "recommended_actions": ["Check nearby plants and monitor new leaves."],
+        },
+    )
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "green").save(buffer, format="JPEG")
+
+    response = client.post(
+        "/api/v1/diagnosis/predict",
+        files={"file": ("rust.jpg", buffer.getvalue(), "image/jpeg")},
+        data={"consent_to_external_processing": "true", "language_code": "en"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "possible"
+    assert response.json()["predicted_class"] == "Rust"
+    assert response.json()["confidence_level"] == "medium"
+    assert response.json()["recommended_actions"] == ["Check nearby plants and monitor new leaves."]
+
+
+def test_medium_conflict_uses_local_tentative_class_and_hides_conflicting_explanation(client, monkeypatch, tmp_path):
+    from io import BytesIO
+
+    import app.api.routes as routes
+    from PIL import Image
+
+    register(client)
     artifact = tmp_path / "model.pt"
     artifact.write_bytes(b"test artifact marker")
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
     monkeypatch.setattr(routes.settings, "image_model_path", str(artifact))
-    monkeypatch.setattr(routes.settings, "enable_experimental_image_model", False)
-    register(client)
+    monkeypatch.setattr(routes.settings, "enable_experimental_image_model", True)
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "sugarcane_leaf",
+            "condition": "Yellow",
+            "confidence": "medium",
+            "explanation": "The midrib appears yellow.",
+            "visible_signs": ["Yellow midrib"],
+            "recommended_actions": ["Apply a disease treatment."],
+        },
+    )
+    supporting_prediction = {"predicted_class": "Yellow", "heatmap_base64": "matching-scan"}
+    monkeypatch.setattr(routes, "classify_image", lambda image_bytes: supporting_prediction)
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "green").save(buffer, format="JPEG")
+    request_data = {
+        "files": {"file": ("rust.jpg", buffer.getvalue(), "image/jpeg")},
+        "data": {"consent_to_external_processing": "true", "language_code": "en"},
+    }
 
+    matching = client.post("/api/v1/diagnosis/predict", **request_data)
+    assert matching.status_code == 200
+    assert matching.json()["predicted_class"] == "Yellow"
+    assert matching.json()["assessment_conflict"] is False
+    assert matching.json()["heatmap_base64"] == "matching-scan"
+
+    supporting_prediction = {"predicted_class": "Mosaic", "heatmap_base64": "mosaic-scan"}
+    mismatching = client.post("/api/v1/diagnosis/predict", **request_data)
+    assert mismatching.status_code == 200
+    assert mismatching.json()["status"] == "possible"
+    assert mismatching.json()["predicted_class"] == "Mosaic"
+    assert mismatching.json()["confidence_level"] == "low"
+    assert mismatching.json()["assessment_conflict"] is True
+    assert mismatching.json()["explanation"] == ""
+    assert mismatching.json()["visible_signs"] == []
+    assert mismatching.json()["recommended_actions"] == []
+    assert mismatching.json()["heatmap_base64"] == "mosaic-scan"
+
+    supporting_prediction = {"predicted_class": "Healthy", "heatmap_base64": "healthy-scan"}
+    healthy = client.post("/api/v1/diagnosis/predict", **request_data)
+    assert healthy.status_code == 200
+    assert healthy.json()["predicted_class"] == "Healthy"
+    assert healthy.json()["confidence_level"] == "low"
+    assert healthy.json()["assessment_conflict"] is True
+    assert healthy.json()["heatmap_base64"] == "healthy-scan"
+
+
+def test_unrelated_image_never_gets_a_disease_label(client, monkeypatch):
+    from io import BytesIO
+
+    import app.api.routes as routes
+    from PIL import Image
+
+    register(client)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "not_sugarcane_leaf",
+            "condition": "not_applicable",
+            "confidence": "high",
+            "explanation": "The image shows an unrelated subject.",
+            "visible_signs": [],
+            "recommended_actions": [],
+        },
+    )
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "blue").save(buffer, format="JPEG")
+
+    response = client.post(
+        "/api/v1/diagnosis/predict",
+        files={"file": ("object.jpg", buffer.getvalue(), "image/jpeg")},
+        data={"consent_to_external_processing": "true", "language_code": "en"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "not_sugarcane_leaf"
+    assert response.json()["predicted_class"] is None
+    history = client.get("/api/v1/diagnosis/history").json()
+    assert history[0]["status"] == "not_leaf"
+    assert history[0]["predicted_class"] is None
+
+
+def test_low_confidence_subject_check_is_reported_as_unclear(client, monkeypatch):
+    from io import BytesIO
+
+    import app.api.routes as routes
+    from PIL import Image
+
+    register(client)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "not_sugarcane_leaf",
+            "condition": "not_applicable",
+            "confidence": "low",
+            "explanation": "The subject is too unclear to identify.",
+            "visible_signs": [],
+            "recommended_actions": [],
+        },
+    )
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "blue").save(buffer, format="JPEG")
+
+    response = client.post(
+        "/api/v1/diagnosis/predict",
+        files={"file": ("unclear.jpg", buffer.getvalue(), "image/jpeg")},
+        data={"consent_to_external_processing": "true", "language_code": "en"},
+    )
+    assert response.status_code == 200
+    assert response.json()["image_type"] == "unclear"
+    assert response.json()["status"] == "uncertain"
+    assert response.json()["predicted_class"] is None
+
+
+def test_gemini_requires_explicit_external_image_consent(client):
     from io import BytesIO
 
     from PIL import Image
 
+    register(client)
     buffer = BytesIO()
     Image.new("RGB", (16, 16), "green").save(buffer, format="JPEG")
     response = client.post(
         "/api/v1/diagnosis/predict",
         files={"file": ("leaf.jpg", buffer.getvalue(), "image/jpeg")},
     )
-    assert response.status_code == 503
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "external_image_consent_required"
+
+
+def test_gemini_image_result_is_saved_only_once_on_language_rerun(client, monkeypatch):
+    from io import BytesIO
+
+    import app.api.routes as routes
+    from PIL import Image
+
+    register(client)
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "sugarcane_leaf",
+            "condition": "Healthy",
+            "confidence": "high",
+            "explanation": "No visible disease signs were found.",
+            "visible_signs": [],
+            "recommended_actions": ["Continue routine monitoring."],
+        },
+    )
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "green").save(buffer, format="JPEG")
+    form = {"consent_to_external_processing": "true", "language_code": "en"}
+    response = client.post(
+        "/api/v1/diagnosis/predict",
+        files={"file": ("leaf.jpg", buffer.getvalue(), "image/jpeg")},
+        data=form,
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "classified"
+    assert response.json()["predicted_class"] == "Healthy"
+    assert response.json()["confidence_level"] == "high"
+    assert "Gemini" not in response.text
+    assert len(client.get("/api/v1/diagnosis/history").json()) == 1
+
+    form.update({"language_code": "ta", "save_to_history": "false"})
+    translated = client.post(
+        "/api/v1/diagnosis/predict",
+        files={"file": ("leaf.jpg", buffer.getvalue(), "image/jpeg")},
+        data=form,
+    )
+    assert translated.status_code == 200
+    assert translated.json()["saved_to_history"] is False
+    assert len(client.get("/api/v1/diagnosis/history").json()) == 1
 
 
 def test_readiness_marks_opted_in_image_model_as_experimental(client, monkeypatch, tmp_path):

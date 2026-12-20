@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +16,7 @@ FEATURES = (
 )
 FUSION_DISEASES = ("Mosaic", "RedRot", "Rust", "Yellow")
 UNFUSED_DISEASES = ("Wilt",)
+ALE_DISEASES = (*FUSION_DISEASES, *UNFUSED_DISEASES)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEMO_ARTIFACT_DIR = PROJECT_ROOT / "artifacts" / "environmental_demo"
 
@@ -38,6 +40,42 @@ def _validate_demo_artifacts(artifact_dir: Path) -> None:
         or "SYNTHETIC" not in str(report.get("warning", "")).upper()
     ):
         raise SyntheticDemoUnavailable("Environmental artifacts are not marked as synthetic-demo-only.")
+
+
+def load_synthetic_ale_plot(disease: str, artifact_dir: Path = DEMO_ARTIFACT_DIR) -> str:
+    if disease not in ALE_DISEASES:
+        raise SyntheticDemoUnavailable("No synthetic ALE plot is available for this disease.")
+    _validate_demo_artifacts(artifact_dir)
+    ale_path = artifact_dir / f"SYNTHETIC_DEMO_ONLY_ale_{disease.lower()}.png"
+    try:
+        return base64.b64encode(ale_path.read_bytes()).decode("ascii")
+    except OSError as exc:
+        raise SyntheticDemoUnavailable("The precomputed synthetic ALE plot is missing.") from exc
+
+
+def load_synthetic_tree_shap_importance(
+    disease: str,
+    artifact_dir: Path = DEMO_ARTIFACT_DIR,
+) -> list[dict[str, str | float]]:
+    if disease not in ALE_DISEASES:
+        raise SyntheticDemoUnavailable("No synthetic TreeSHAP summary is available for this disease.")
+    _validate_demo_artifacts(artifact_dir)
+    report_path = artifact_dir / "SYNTHETIC_DEMO_ONLY_report.json"
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        raw_values = report["models"][disease]["synthetic_demo_mean_absolute_shap_values"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise SyntheticDemoUnavailable("The synthetic TreeSHAP summary is missing or invalid.") from exc
+
+    if not isinstance(raw_values, dict):
+        raise SyntheticDemoUnavailable("The synthetic TreeSHAP summary is invalid.")
+    importance = []
+    for feature in FEATURES:
+        value = raw_values.get(feature)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise SyntheticDemoUnavailable("The synthetic TreeSHAP summary is invalid.")
+        importance.append({"feature": feature, "mean_abs_shap": float(value)})
+    return sorted(importance, key=lambda item: item["mean_abs_shap"], reverse=True)
 
 
 @lru_cache(maxsize=5)
@@ -141,11 +179,7 @@ def run_synthetic_fusion_demo(
     ]
     drivers.sort(key=lambda item: abs(item["shap_value"]), reverse=True)
 
-    ale_path = artifact_dir / f"SYNTHETIC_DEMO_ONLY_ale_{selected_disease.lower()}.png"
-    try:
-        ale_image = base64.b64encode(ale_path.read_bytes()).decode("ascii")
-    except OSError as exc:
-        raise SyntheticDemoUnavailable("The precomputed synthetic ALE plot is missing.") from exc
+    ale_image = load_synthetic_ale_plot(selected_disease, artifact_dir)
 
     return {
         "status": "synthetic_demo_only",

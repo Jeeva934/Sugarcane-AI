@@ -1,28 +1,44 @@
-def test_gradcam_heatmap_generation_and_retrieval(client):
-    from backend.tests.test_api import register
-    register(client, "gradcam_tester@example.com")
-    
-    with open("datasets/mendeley_v1/Sugarcane Leaf Disease Dataset/Healthy/healthy (1).jpeg", "rb") as f:
-        img_bytes = f.read()
-        
+from io import BytesIO
+
+from PIL import Image
+
+
+def test_gemini_diagnosis_does_not_claim_a_local_gradcam(client, monkeypatch):
+    import app.api.routes as routes
+
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gemini_diagnosis_tester@example.com",
+            "password": "a-strong-password-123",
+            "full_name": "Test Farmer",
+        },
+    )
+    monkeypatch.setattr(routes.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(
+        routes,
+        "analyze_leaf_image",
+        lambda **kwargs: {
+            "subject": "sugarcane_leaf",
+            "condition": "Healthy",
+            "confidence": "high",
+            "explanation": "No visible disease signs.",
+            "visible_signs": [],
+            "recommended_actions": ["Continue routine monitoring."],
+        },
+    )
+    buffer = BytesIO()
+    Image.new("RGB", (20, 20), "green").save(buffer, format="JPEG")
+
     response = client.post(
         "/api/v1/diagnosis/predict",
-        files={"file": ("healthy_leaf.jpg", img_bytes, "image/jpeg")},
+        files={"file": ("healthy_leaf.jpg", buffer.getvalue(), "image/jpeg")},
+        data={"consent_to_external_processing": "true", "language_code": "en"},
     )
     assert response.status_code == 200
-    data = response.json()
-    assert data["predicted_class"] == "Healthy"
-    assert "heatmap_base64" in data
-    assert len(data["heatmap_base64"]) > 1000
-    assert "explanation" in data
-    
-    # Check diagnosis history
-    history = client.get("/api/v1/diagnosis/history").json()
-    assert len(history) > 0
-    diagnosis_id = history[0]["id"]
-    
-    # Query GET /diagnosis/{diagnosis_id}/heatmap
-    heatmap_resp = client.get(f"/api/v1/diagnosis/{diagnosis_id}/heatmap")
-    assert heatmap_resp.status_code == 200
-    assert heatmap_resp.headers["content-type"] == "image/jpeg"
-    assert len(heatmap_resp.content) > 1000
+    assert response.json()["predicted_class"] == "Healthy"
+    assert response.json()["heatmap_base64"] is None
+
+    diagnosis_id = client.get("/api/v1/diagnosis/history").json()[0]["id"]
+    heatmap_response = client.get(f"/api/v1/diagnosis/{diagnosis_id}/heatmap")
+    assert heatmap_response.status_code == 404

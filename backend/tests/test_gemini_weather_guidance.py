@@ -7,10 +7,56 @@ import pytest
 import app.services.gemini_weather_guidance as guidance_service
 
 
+def test_provider_503_retries_once_before_returning_content(monkeypatch):
+    requests = []
+    responses = [
+        httpx.Response(
+            503,
+            json={"error": {"message": "This model is currently experiencing high demand."}},
+            request=httpx.Request("POST", "https://example.test/generate"),
+        ),
+        httpx.Response(
+            200,
+            json={"candidates": []},
+            request=httpx.Request("POST", "https://example.test/generate"),
+        ),
+    ]
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, url, *, headers, json):
+            requests.append(url)
+            return responses.pop(0)
+
+    delays = []
+    monkeypatch.setattr(guidance_service.httpx, "Client", MockClient)
+    monkeypatch.setattr(guidance_service.time, "sleep", delays.append)
+
+    result = guidance_service._request_content(
+        api_key="test-key",
+        model="gemini-test",
+        request_body={},
+    )
+
+    assert result == {"candidates": []}
+    assert len(requests) == 2
+    assert delays == [1]
+
+
 def test_generate_weather_guidance_sends_observation_and_validates_json(monkeypatch):
     request_data = {}
 
     class MockResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -75,7 +121,7 @@ def test_generate_weather_guidance_sends_observation_and_validates_json(monkeypa
             "display_name": "Red Rot",
             "symptoms": "Reddish leaf lesions.",
             "monitoring_guidance": "Inspect the midrib during humid weather.",
-            "preventive_guidance": "Use certified seed setts and treat them at 52°C for 30 minutes.",
+            "preventive_guidance": "Use certified seed setts from disease-free nurseries. Treat them at 52°C for 30 minutes.",
             "management_guidance": "Apply fungicide.",
         },
     )
@@ -93,11 +139,11 @@ def test_generate_weather_guidance_sends_observation_and_validates_json(monkeypa
     assert "For Tamil, use Tamil script" in prompt
     assert "The selected disease is authoritative" in prompt
     assert "actions relevant to the risk_reason" in prompt
-    assert "Prevention or management checklists are not weather analysis" in prompt
+    assert "Use reviewed preventive guidance only for safe, non-chemical actions" in prompt
     assert '"display_name": "Red Rot"' in prompt
     assert '"monitoring_guidance": "Inspect the midrib during humid weather."' in prompt
+    assert "Use certified seed setts from disease-free nurseries." in prompt
     assert "52°C" not in prompt
-    assert "certified seed setts" not in prompt
     assert "Apply fungicide" not in prompt
     assert '"relative_humidity_pct": 84.5' in prompt
     assert '"disease": "RedRot"' in prompt
@@ -132,6 +178,8 @@ def test_generate_weather_guidance_batch_uses_one_request_and_validates_all_dise
     })
 
     class MockResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -166,13 +214,25 @@ def test_generate_weather_guidance_batch_uses_one_request_and_validates_all_dise
         crop_variety="Co 86032",
         growth_stage="Tillering",
         soil_ph=6.4,
-        knowledge={},
+        knowledge={
+            "Mosaic": {
+                "preventive_guidance": "Use disease-free planting material. Remove grassy weed hosts.",
+            },
+            "RedRot": {
+                "preventive_guidance": "Use certified seed setts. Treat with hot water at 52°C.",
+            },
+        },
     )
 
     assert request_data["calls"] == 1
     assert request_data["body"]["generationConfig"]["responseSchema"] == guidance_service.BATCH_RESPONSE_SCHEMA
     assert {result["disease_class"] for result in results} == set(diseases)
     assert all(result["risk_level"] == "moderate" for result in results)
+    prompt = request_data["body"]["contents"][0]["parts"][0]["text"]
+    assert "Use disease-free planting material" in prompt
+    assert "Remove grassy weed hosts" in prompt
+    assert "Do not assign moderate/high to every disease by default." in prompt
+    assert "52°C" not in prompt
 
 
 def test_prompt_only_includes_selected_disease_context_and_not_red_rot_prevention():
@@ -213,6 +273,8 @@ def test_prompt_only_includes_selected_disease_context_and_not_red_rot_preventio
 
 def test_generate_weather_guidance_rejects_malformed_provider_content(monkeypatch):
     class MockResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -259,6 +321,9 @@ def test_generate_weather_guidance_rejects_malformed_provider_content(monkeypatc
 @pytest.mark.parametrize("status_code", [400, 401, 403, 404, 429, 500, 503])
 def test_generate_weather_guidance_preserves_provider_http_status(monkeypatch, status_code):
     class MockResponse:
+        def __init__(self):
+            self.status_code = status_code
+
         def raise_for_status(self):
             request = httpx.Request("POST", "https://generativelanguage.googleapis.com/")
             response = httpx.Response(
@@ -282,6 +347,7 @@ def test_generate_weather_guidance_preserves_provider_http_status(monkeypatch, s
             return MockResponse()
 
     monkeypatch.setattr(guidance_service.httpx, "Client", MockClient)
+    monkeypatch.setattr(guidance_service.time, "sleep", lambda seconds: None)
 
     with pytest.raises(guidance_service.WeatherGuidanceError) as error:
         guidance_service.generate_weather_guidance(

@@ -1,14 +1,14 @@
 import { createContext, FormEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, BookOpen, Check, ChevronDown, CircleHelp, CloudSun,
+  Activity, AlertTriangle, ArrowRight, BookOpen, Check, ChevronDown, CloudSun,
   Eye, Globe2, History, Leaf, LogOut, MapPin, Menu, Pause, Play, Plus,
   Square,
   Settings, ShieldCheck, Sprout, TrendingUp, Upload, Volume2, Wifi, WifiOff, X
 } from "lucide-react";
 import {
   api, DiagnosisHistory, DiagnosisResult, downloadVerifiedTrainingData, Farm, Knowledge, ModelVersion,
-  PendingDiseaseObservation, RiskHistory, RiskResult, User, WeatherGuidance, WeatherGuidanceBatch, WeatherObservation,
-  WeatherTrendDay, WeatherTrends
+  PendingDiseaseObservation, RiskHistory, RiskResult, SyntheticAlePlot, User, WeatherGuidance, WeatherGuidanceBatch,
+  WeatherObservation, WeatherTrendDay, WeatherTrends
 } from "./api";
 import { languageOptions, Language, navigation, text, translate } from "./i18n";
 
@@ -51,6 +51,14 @@ function diseaseLabel(diseaseClass: string, language: Language) {
     Yellow: "Yellow leaf",
   } as Record<string, string>)[diseaseClass] ?? diseaseClass;
   return translate(language, source);
+}
+
+function confidenceLabel(confidence: DiagnosisResult["confidence_level"], language: Language) {
+  return {
+    high: localizedText(language, "High", "உயர்"),
+    medium: localizedText(language, "Medium", "மிதமானது"),
+    low: localizedText(language, "Low", "குறைவு"),
+  }[confidence];
 }
 
 function scoreBandLabel(band: RiskBand, language: Language) {
@@ -607,21 +615,28 @@ const copy = {
     environmental: "Agrometeorological Risk",
     environmentalBody: "Per-disease XGBoost models require expert-verified field observations. No future disease forecast is currently available.",
     visual: "Visual Leaf Diagnosis",
-    visualBody: "Pretrained EfficientNetV2-S with Grad-CAM++ explainability highlighting symptomatic leaf tissue.",
+    visualBody: "Checks whether the photo shows a sugarcane leaf, then provides a preliminary visual assessment.",
+    visualStatus: "Photo consent required",
+    leafCheckLabel: "LEAF CHECK",
+    imageAnalysisStatus: "Image screening · consent per photo",
+    diagnosisQuickHint: "Upload leaf photo · visible signs and safe guidance",
     transparent: "Scientific honesty & transparency",
     transparentBody: "Image diagnosis identifies visible leaf patterns. Environmental models require verified weather-linked disease records and do not claim a future forecast.",
     chooseImage: "Choose a sugarcane leaf image",
-    imageHelp: "Upload a clear close-up of one sugarcane leaf only. Do not upload objects or other plants.",
+    imageHelp: "Upload a clear close-up. Images that do not clearly show a sugarcane leaf will receive no disease prediction.",
+    imageConsent: "I agree to send this leaf image to a remote predictor.",
     upload: "Select leaf photo",
     send: "Submit for diagnosis",
+    analyzing: "Analyzing image…",
+    updatingLanguage: "Updating explanation…",
     uploadNone: "No image selected",
     modelUnavailable: "Model unavailable.",
-    experimentalModel: "EfficientNetV2-S Diagnosis Active",
-    experimentalWarning: "Trained on agricultural pathology datasets. Scores are uncalibrated; use as decision support alongside expert inspection.",
+    experimentalModel: "AI-assisted image analysis",
+    experimentalWarning: "This image screening is preliminary and may be wrong. Confirm symptoms with an agricultural expert.",
     outputScore: "Model match (not confirmed)",
     alternatives: "Alternative candidates",
-    resultLabel: "Diagnostic Prediction",
-    visualExplanation: "Grad-CAM++ Visual Attention Heatmap",
+    resultLabel: "Image assessment",
+    visualExplanation: "Visible symptom explanation",
     selectFarm: "Select a farm",
     selectDisease: "Target disease",
     riskUnavailable: "Farm coordinates required for weather-linked assessment.",
@@ -693,21 +708,28 @@ const copy = {
     environmental: "வானிலை நோய் அபாயம்",
     environmentalBody: "ஒவ்வொரு நோய்க்குமான XGBoost மாதிரிக்கு நிபுணர் சரிபார்த்த வயல் பதிவுகள் தேவை. தற்போது எதிர்கால நோய் கணிப்பு இல்லை.",
     visual: "பட அடிப்படையிலான நோயறிதல்",
-    visualBody: "EfficientNetV2-S மற்றும் Grad-CAM++ வெப்ப வரைபடம் மூலம் பாதிக்கப்பட்ட இலைப்பகுதியை அடையாளம் காண்கிறது.",
+    visualBody: "படத்தில் கரும்பு இலை உள்ளதா எனச் சரிபார்த்து, முதற்கட்ட காட்சி மதிப்பீட்டை வழங்குகிறது.",
+    visualStatus: "படத்தை அனுப்ப ஒப்புதல் தேவை",
+    leafCheckLabel: "இலைப் பரிசோதனை",
+    imageAnalysisStatus: "பட ஆய்வு · ஒவ்வொரு படத்திற்கும் ஒப்புதல்",
+    diagnosisQuickHint: "இலைப் படம் · அறிகுறி விளக்கம் மற்றும் பாதுகாப்பான வழிகாட்டுதல்",
     transparent: "வெளிப்படைத்தன்மை மற்றும் நம்பகத்தன்மை",
     transparentBody: "இலைப் பட ஆய்வு காணக்கூடிய அறிகுறிகளை அடையாளம் காட்டும். வானிலை சார்ந்த மாதிரிக்கு சரிபார்க்கப்பட்ட நோய் பதிவுகள் தேவை; எதிர்கால கணிப்பு எனக் கூறாது.",
     chooseImage: "கரும்பு இலைப் படத்தைத் தேர்ந்தெடுக்கவும்",
-    imageHelp: "ஒரு கரும்பு இலையின் தெளிவான நெருக்கமான படத்தை மட்டும் பதிவேற்றவும். பொருட்கள் அல்லது வேறு தாவரங்களைப் பதிவேற்ற வேண்டாம்.",
+    imageHelp: "தெளிவான நெருக்கமான படத்தைப் பதிவேற்றவும். கரும்பு இலை தெளிவாகத் தெரியாவிட்டால் நோய் கணிப்பு வழங்கப்படாது.",
+    imageConsent: "இந்த இலைப் படத்தை தொலைநிலை கணிப்பு சேவைக்கு அனுப்ப ஒப்புக்கொள்கிறேன்.",
     upload: "படத்தைப் பதிவேற்றவும்",
     send: "நோயறிதலுக்குச் சமர்ப்பிக்கவும்",
+    analyzing: "படத்தை ஆய்வு செய்கிறது…",
+    updatingLanguage: "விளக்கத்தை மொழிபெயர்க்கிறது…",
     uploadNone: "படம் தேர்ந்தெடுக்கப்படவில்லை",
     modelUnavailable: "மாதிரி கிடைக்கவில்லை.",
-    experimentalModel: "EfficientNetV2-S மாதிரி செயல்படுகிறது",
-    experimentalWarning: "ஆராய்ச்சி தரவுகளில் பயிற்றுவிக்கப்பட்ட மாதிரி. கள ஆய்வாளரின் நேரடி ஆய்வுடன் இதனைப் பயன்படுத்தவும்.",
+    experimentalModel: "AI பட ஆய்வு",
+    experimentalWarning: "இந்தப் பட மதிப்பீடு முதற்கட்டமானது; தவறாக இருக்கலாம். சிகிச்சைக்கு முன் வேளாண் நிபுணரிடம் அறிகுறிகளை உறுதிப்படுத்தவும்.",
     outputScore: "மாதிரி பொருத்தம் (உறுதி அல்ல)",
     alternatives: "பிற சாத்தியமான நோய்கள்",
-    resultLabel: "கணிக்கப்பட்ட நோய் முடிவு",
-    visualExplanation: "Grad-CAM++ கவன வெப்ப வரைபடம்",
+    resultLabel: "பட மதிப்பீடு",
+    visualExplanation: "காணப்பட்ட அறிகுறி விளக்கம்",
     selectFarm: "பண்ணையைத் தேர்ந்தெடுக்கவும்",
     selectDisease: "இலக்கு நோய்",
     riskUnavailable: "வானிலை சார்ந்த அபாய கணிப்பிற்கு பண்ணை இருப்பிடம் தேவை.",
@@ -908,7 +930,7 @@ function GuestLanding({ t, onAuth, onNavigate }: { t: typeof copy.en; onAuth: ()
           <div className="module-icon"><Leaf /></div>
           <h3>{t.visual}</h3>
           <p>{t.visualBody}</p>
-          <span className="status-pill"><span /><LocalText source="Ready (EfficientNetV2-S + Grad-CAM++)" /></span>
+          <span className="status-pill"><span />{t.visualStatus}</span>
         </article>
         <article className="module-card">
           <div className="module-icon"><CloudSun /></div>
@@ -942,10 +964,10 @@ function Overview({ user, farms, t, onFarm, onNavigate }: { user: User; farms: F
 
     <div className="system-status-strip" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", margin: "16px 0" }}>
       <div style={{ background: "#ffffff", padding: "14px", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
-        <small style={{ color: "#64748b", textTransform: "uppercase", fontSize: "11px", fontWeight: "600" }}><LocalText source="IMAGE CLASSIFIER" /></small>
+        <small style={{ color: "#64748b", textTransform: "uppercase", fontSize: "11px", fontWeight: "600" }}>{t.leafCheckLabel}</small>
         <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "4px" }}>
-          <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#10b981" }} />
-          <strong><LocalText source="EfficientNetV2-S + Grad-CAM++" /></strong>
+          <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#64748b" }} />
+          <strong>{t.imageAnalysisStatus}</strong>
         </div>
       </div>
       <div style={{ background: "#ffffff", padding: "14px", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
@@ -972,7 +994,7 @@ function Overview({ user, farms, t, onFarm, onNavigate }: { user: User; farms: F
     <div className="action-grid">
       <button className="action-card" onClick={() => onNavigate("diagnosis")}>
         <span className="action-icon"><Leaf /></span>
-        <span><strong>{t.diagnose}</strong><small><LocalText source="Upload leaf photograph · Grad-CAM++ explanation" /></small></span>
+        <span><strong>{t.diagnose}</strong><small>{t.diagnosisQuickHint}</small></span>
         <ArrowRight size={18} />
       </button>
       <button className="action-card" onClick={() => onNavigate("risk")}>
@@ -1040,23 +1062,39 @@ function FarmList({ farms, t, onFarm, onEdit }: { farms: Farm[]; t: typeof copy.
   </div>;
 }
 
+async function requestLeafDiagnosis(file: File, language: Language, farmId: string, saveToHistory: boolean) {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("consent_to_external_processing", "true");
+  body.append("language_code", language);
+  body.append("save_to_history", String(saveToHistory));
+  const query = farmId ? `?farm_id=${encodeURIComponent(farmId)}` : "";
+  return api<DiagnosisResult>(`/diagnosis/predict${query}`, { method: "POST", body });
+}
+
 function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; language: Language }) {
   const [file, setFile] = useState<File | null>(null);
   const [farmId, setFarmId] = useState("");
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [translatingResult, setTranslatingResult] = useState(false);
   const [result, setResult] = useState<DiagnosisResult | null>(null);
+  const [consentToImageAnalysis, setConsentToImageAnalysis] = useState(false);
+  const [analysisLanguage, setAnalysisLanguage] = useState<Language | null>(null);
   const [diagnosisGuidance, setDiagnosisGuidance] = useState<Knowledge | null>(null);
   const [diagnosisGuidanceError, setDiagnosisGuidanceError] = useState("");
   const [showHeatmap, setShowHeatmap] = useState(true);
 
+  useEffect(() => {
+    setShowHeatmap(true);
+  }, [result]);
 
   useEffect(() => {
     let active = true;
     setDiagnosisGuidance(null);
     setDiagnosisGuidanceError("");
-    if (!result || !result.predicted_class || result.uncertainty?.is_uncertain) return () => { active = false; };
+    if (!result || !result.predicted_class) return () => { active = false; };
 
     const guidanceLanguage = language === "ta" ? "ta" : "en";
     api<Knowledge>(`/knowledge/diseases/${encodeURIComponent(result.predicted_class)}?language=${guidanceLanguage}`)
@@ -1074,9 +1112,34 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  useEffect(() => {
+    if (!result || !file || !consentToImageAnalysis || !analysisLanguage || language === analysisLanguage) {
+      setTranslatingResult(false);
+      return;
+    }
+    let active = true;
+    setTranslatingResult(true);
+    setError("");
+    requestLeafDiagnosis(file, language, "", false)
+      .then((updated) => {
+        if (active) {
+          setResult(updated);
+          setAnalysisLanguage(language);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : t.modelUnavailable);
+      })
+      .finally(() => {
+        if (active) setTranslatingResult(false);
+      });
+    return () => { active = false; };
+  }, [analysisLanguage, consentToImageAnalysis, file, language, result, t.modelUnavailable]);
+
   function choose(candidate?: File) {
     setError("");
     if (!candidate) return;
+    setConsentToImageAnalysis(false);
     if (!["image/jpeg", "image/png", "image/webp"].includes(candidate.type) || candidate.size > 10 * 1024 * 1024) {
       setError("Choose a JPEG, PNG or WebP image smaller than 10 MB.");
       return;
@@ -1086,23 +1149,26 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
 
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function runDiagnosis() {
     if (!file) return;
     setSubmitting(true);
     setError("");
 
-    const body = new FormData();
-    body.append("file", file);
-    const query = farmId ? `?farm_id=${encodeURIComponent(farmId)}` : "";
     try {
-      const res = await api<DiagnosisResult>(`/diagnosis/predict${query}`, { method: "POST", body });
+      const res = await requestLeafDiagnosis(file, language, farmId, true);
       setResult(res);
+      setAnalysisLanguage(language);
     } catch (e) {
       setError(e instanceof Error ? e.message : t.modelUnavailable);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!file || !consentToImageAnalysis) return;
+    void runDiagnosis();
   }
 
 
@@ -1113,7 +1179,7 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
         <div>
           <span className="eyebrow"><LocalText source="IMAGE-BASED DIAGNOSTIC MODULE" /></span>
           <h1>{t.diagnosis}</h1>
-          <p><LocalText source="Photograph symptomatic leaf tissues for neural diagnosis and Grad-CAM++ attention heatmaps." /></p>
+          <p><LocalText source="Upload a leaf photo for a preliminary image assessment." /></p>
         </div>
       </div>
 
@@ -1123,7 +1189,7 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
         {preview ? (
           <div className="image-preview">
             <img src={preview} alt={localizedText(language, "Selected leaf preview")} />
-            <button type="button" className="remove-image" onClick={() => { setFile(null); setResult(null); }} aria-label={localizedText(language, "Remove image")}>
+            <button type="button" className="remove-image" disabled={submitting || translatingResult} onClick={() => { setFile(null); setResult(null); setConsentToImageAnalysis(false); }} aria-label={localizedText(language, "Remove image")}>
               <X size={16} />
             </button>
           </div>
@@ -1136,6 +1202,16 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
           </label>
         )}
 
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={consentToImageAnalysis}
+            disabled={submitting || translatingResult}
+            onChange={(event) => setConsentToImageAnalysis(event.target.checked)}
+          />
+          <span>{t.imageConsent}</span>
+        </label>
+
         <label className="field-label" htmlFor="diagnosis-farm">{t.selectFarm}</label>
         <select id="diagnosis-farm" className="text-input" value={farmId} onChange={(e) => { setFarmId(e.target.value); }}>
           <option value=""><LocalText source="No farm associated" /></option>
@@ -1145,173 +1221,122 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
         {error && <p className="form-error" role="alert"><LocalText source={error} /></p>}
 
         {result && (
-          <section className="prediction-result" aria-live="polite">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+          <section className={`prediction-result diagnosis-result-card ${result.predicted_class === "Healthy" ? "healthy" : result.predicted_class ? "disease" : "uncertain"}`} aria-live="polite">
+            <div className="diagnosis-result-heading">
               <div>
-                <span className="eyebrow">{result.uncertainty?.is_uncertain
-                  ? localizedText(language, "Uncertain model result", "மாதிரி முடிவு உறுதியற்றது")
-                  : t.resultLabel}</span>
-                <h3 style={{ fontSize: "24px", margin: "4px 0", color: "#1e293b" }}>
-                  {result.uncertainty?.is_uncertain
-                    ? localizedText(language, "Unable to confidently assess this image", "இந்தப் படத்தை நம்பகமாக மதிப்பிட முடியவில்லை")
-                    : result.predicted_class
-                      ? `${localizedText(language, "Possible model match:", "சாத்தியமான மாதிரி பொருத்தம்:")} ${diseaseLabel(result.predicted_class, language)}`
-                      : localizedText(language, "Unable to assess this image", "இந்தப் படத்தை மதிப்பிட முடியவில்லை")}
+                <span className="eyebrow">{t.resultLabel}</span>
+                <h3>
+                  {result.predicted_class
+                    ? `${localizedText(language, "Preliminary result:", "முதற்கட்ட முடிவு:")} ${diseaseLabel(result.predicted_class, language)}`
+                    : result.image_type === "not_sugarcane_leaf"
+                      ? localizedText(language, "Not a sugarcane leaf", "இது கரும்பு இலை அல்ல")
+                      : localizedText(language, "No reliable diagnosis", "நம்பகமான நோயறிதல் இல்லை")}
                 </h3>
-                {!result.uncertainty?.is_uncertain && result.uncalibrated_score !== null && (
-                  <p>{t.outputScore}: <strong>{(result.uncalibrated_score * 100).toFixed(1)}%</strong></p>
-                )}
-                {result.status === "experimental" && result.uncalibrated_score !== null && (
-                  <>
-                    <div className={`risk-band-pill ${scoreBand(result.uncalibrated_score)}`}>
-                      {scoreBandLabel(scoreBand(result.uncalibrated_score), language)} {localizedText(language, "model score band", "மாதிரி மதிப்பெண் வகை")}
-                    </div>
-                    <p className="field-hint">
-                      {localizedText(language, "This is an uncalibrated image-model score, not a disease probability or environmental risk.", "இது உறுதிப்படுத்தப்படாத பட மாதிரி மதிப்பெண்; நோய் நிகழ்தகவோ சுற்றுச்சூழல் அபாயமோ அல்ல.")}
-                    </p>
-                  </>
-                )}
               </div>
+              <span className={`diagnosis-confidence ${result.confidence_level}`}>
+                {localizedText(language, "AI confidence", "AI நம்பிக்கை")}: {confidenceLabel(result.confidence_level, language)}
+              </span>
               <SpeechButton
-                text={result.uncertainty?.is_uncertain
-                  ? localizedText(language, "The image could not be assessed reliably. Upload a clear sugarcane leaf photo.", "படத்தை நம்பகமாக மதிப்பிட முடியவில்லை. தெளிவான கரும்பு இலைப் படத்தைப் பதிவேற்றவும்.")
-                  : result.predicted_class
-                    ? `${localizedText(language, "The model's possible match is", "மாதிரியின் சாத்தியமான பொருத்தம்")} ${diseaseLabel(result.predicted_class, language)}. ${text(language, "notConfirmed")}`
-                    : localizedText(language, "The image could not be assessed reliably.", "படத்தை நம்பகமாக மதிப்பிட முடியவில்லை.")}
+                text={result.predicted_class
+                  ? `${localizedText(language, "The preliminary image result is", "படத்தின் முதற்கட்ட முடிவு")} ${diseaseLabel(result.predicted_class, language)}. ${text(language, "notConfirmed")}`
+                  : localizedText(language, "No disease prediction was generated for this image.", "இந்தப் படத்திற்கு நோய் கணிப்பு உருவாக்கப்படவில்லை.")}
                 lang={language}
               />
             </div>
 
-            {result.image_quality && (
-              <details style={{ marginTop: "12px" }}>
-                <summary style={{ cursor: "pointer", fontWeight: "600", fontSize: "13px" }}>
-                  {localizedText(language, "Photo quality", "படத் தெளிவு விவரங்கள்")}
-                </summary>
-                <div className="quality-grid">
-                  <div className="quality-item"><strong>{t.blurLabel}</strong><span>{localizedText(language, result.image_quality.is_blurry ? "Blurry" : "Clear", result.image_quality.is_blurry ? "மங்கலானது" : "தெளிவானது")}</span></div>
-                  <div className="quality-item"><strong>{t.lightingLabel}</strong><span><LocalText source={result.image_quality.lighting} /></span></div>
-                </div>
-                {result.image_quality.quality_warnings.map((warning, index) => <p className="field-hint" key={index}><LocalText source={warning} /></p>)}
-              </details>
-            )}
-
-            {result.uncertainty?.is_uncertain && (
+            {!result.predicted_class && (
               <div className="uncertainty-box">
-                <strong><AlertTriangle size={15} /> {localizedText(language, "Check this result", "முடிவைச் சரிபார்க்கவும்")}</strong>
+                <strong><AlertTriangle size={15} /> {localizedText(language, "No disease prediction", "நோய் கணிப்பு இல்லை")}</strong>
                 <p style={{ margin: "4px 0 0" }}>
-                  {localizedText(language, "The model cannot reliably distinguish this image. Its top match is only a candidate, not confirmation. Retake a clear close-up photo and consult an agricultural expert before treatment.", "இந்தப் படத்தை மாதிரி நம்பகமாக வேறுபடுத்த முடியவில்லை. அதன் முதன்மை பொருத்தம் ஒரு ஊகம் மட்டுமே; உறுதி செய்யப்பட்ட முடிவு அல்ல. தெளிவான நெருக்கமான படத்தை மீண்டும் எடுத்து, சிகிச்சைக்கு முன் வேளாண் நிபுணரிடம் ஆலோசிக்கவும்.")}
+                  {result.image_type === "not_sugarcane_leaf"
+                    ? localizedText(language, "This image does not appear to show a sugarcane leaf. No disease was predicted. Upload a clear close-up of one sugarcane leaf to try again.", "இந்தப் படத்தில் கரும்பு இலை இருப்பதாகத் தெரியவில்லை. எந்த நோயும் கணிக்கப்படவில்லை. மீண்டும் முயற்சிக்க ஒரு கரும்பு இலையின் தெளிவான நெருக்கமான படத்தைப் பதிவேற்றவும்.")
+                    : result.image_type === "sugarcane_leaf"
+                      ? localizedText(language, "A sugarcane leaf is visible, but its condition is unclear. No disease was predicted. Upload a sharper close-up or ask an agriculture expert.", "கரும்பு இலை தெரிகிறது; ஆனால் அதன் நிலையைத் தெளிவாகக் கண்டறிய முடியவில்லை. நோய் கணிக்கப்படவில்லை. தெளிவான நெருக்கமான படத்தைப் பதிவேற்றவும் அல்லது வேளாண் நிபுணரிடம் கேட்கவும்.")
+                      : localizedText(language, "The image could not be identified clearly enough. No disease was predicted. Upload a brighter, sharper close-up of one sugarcane leaf.", "படத்தைத் தெளிவாக அடையாளம் காண முடியவில்லை. எந்த நோயும் கணிக்கப்படவில்லை. கரும்பு இலையின் அதிக ஒளியுள்ள, தெளிவான நெருக்கமான படத்தைப் பதிவேற்றவும்.")}
                 </p>
               </div>
             )}
 
-            {!result.uncertainty?.is_uncertain && result.heatmap_base64 && (
+            {result.heatmap_base64 && (
               <div className="gradcam-box">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <p className="field-label"><strong>{localizedText(language, "Area noticed by the model", "மாதிரி கவனித்த பகுதி")}</strong></p>
-                  <button
-                    type="button"
-                    style={{ fontSize: "12px", padding: "3px 8px", background: "#e2e8f0", border: "none", borderRadius: "4px", cursor: "pointer" }}
-                    onClick={() => setShowHeatmap(!showHeatmap)}
-                  >
-                    {showHeatmap
-                      ? localizedText(language, "Show original photo", "அசல் படத்தைக் காண்க")
-                      : localizedText(language, "Show highlighted area", "கவனப் பகுதியைக் காண்க")}
-                  </button>
-                </div>
+                <strong>{localizedText(language, "Leaf scan highlight", "இலை ஸ்கேன் சிறப்பம்சம்")}</strong>
                 <img
-                  src={showHeatmap ? `data:image/jpeg;base64,${result.heatmap_base64}` : preview}
-                  alt={localizedText(language, "Grad-CAM++ Attention Heatmap")}
                   className="gradcam-img"
+                  src={showHeatmap ? `data:image/jpeg;base64,${result.heatmap_base64}` : preview}
+                  alt={showHeatmap
+                    ? localizedText(language, "Highlighted areas in the leaf image", "இலைப் படத்தில் சிறப்பம்சமாகக் காட்டப்பட்ட பகுதிகள்")
+                    : localizedText(language, "Original leaf image", "அசல் இலைப் படம்")}
                 />
+                <button className="secondary-button" type="button" onClick={() => setShowHeatmap((current) => !current)}>
+                  {showHeatmap
+                    ? localizedText(language, "Show original image", "அசல் படத்தைக் காட்டு")
+                    : localizedText(language, "Show highlighted scan", "சிறப்பம்ச ஸ்கேனைக் காட்டு")}
+                </button>
                 <p className="field-hint">
-                  {text(language, "highlighted")}
+                  {localizedText(language, "The highlight shows where a supporting image model focused; it is not proof of a disease.", "இந்தச் சிறப்பம்சம் துணை பட மாதிரி கவனம் செலுத்திய பகுதியைக் காட்டுகிறது; இது நோய்க்கான உறுதியான ஆதாரம் அல்ல.")}
                 </p>
               </div>
             )}
 
-            <p className="result-warning">
-              {text(language, "photoOnly")}
-            </p>
+            <div className="settings-panel diagnosis-evidence-panel" aria-live="polite">
+              <h3>{localizedText(language, "Image explanation", "பட விளக்கம்")}</h3>
+              <p>{result.assessment_conflict
+                ? localizedText(language, "The image checks disagreed. This low-confidence result is only a tentative match; compare the reference signs and confirm with an agriculture expert before treatment.", "பட மதிப்பீடுகள் ஒன்றுக்கொன்று ஒத்துப்போகவில்லை. இது குறைந்த நம்பகத்தன்மையுள்ள தற்காலிக முடிவு மட்டுமே; வழிகாட்டி அறிகுறிகளுடன் ஒப்பிட்டு, சிகிச்சைக்கு முன் வேளாண் நிபுணரிடம் உறுதிப்படுத்தவும்.")
+                : result.explanation}</p>
+              {result.visible_signs.length > 0 && (
+                <>
+                  <strong>{localizedText(language, "Visible signs", "காணப்பட்ட அறிகுறிகள்")}</strong>
+                  <ul>{result.visible_signs.map((sign, index) => <li key={index}>{sign}</li>)}</ul>
+                </>
+              )}
+              {result.recommended_actions.length > 0 && (
+                <>
+                  <strong>{localizedText(language, "Safe next steps", "பாதுகாப்பான அடுத்த நடவடிக்கைகள்")}</strong>
+                  <ul>{result.recommended_actions.map((action, index) => <li key={index}>{action}</li>)}</ul>
+                </>
+              )}
+            </div>
 
-            {!result.uncertainty?.is_uncertain && <section className="settings-panel" aria-live="polite">
-              <h3>{result.uncertainty?.is_uncertain
-                ? localizedText(language, "Reference information for the top match", "முதன்மை பொருத்தத்திற்கான பொதுத் தகவல்")
-                : localizedText(language, "Possible cause and farm advice", "சாத்தியமான காரணம் மற்றும் விவசாய ஆலோசனை")}</h3>
-              <p className="field-hint">
-                {result.uncertainty?.is_uncertain
-                  ? localizedText(language, "The model is uncertain. This reference information is linked only to its top match; it does not confirm the disease. Check the listed symptoms and consult an agricultural expert before treatment.", "மாதிரி முடிவு உறுதியற்றது. இந்தப் பொதுத் தகவல் அதன் முதன்மை பொருத்தத்தை மட்டும் சார்ந்தது; நோயை உறுதிப்படுத்தாது. அறிகுறிகளைச் சரிபார்த்து, சிகிச்சைக்கு முன் வேளாண் நிபுணரிடம் ஆலோசிக்கவும்.")
-                  : text(language, "notConfirmed")}
-              </p>
+            <p className="result-warning">{t.experimentalWarning}</p>
+
+            {result.predicted_class && <section className="settings-panel diagnosis-evidence-panel" aria-live="polite">
+              <h3>{localizedText(language, "Reviewed disease reference", "சரிபார்க்கப்பட்ட நோய் வழிகாட்டி")}</h3>
+              <p className="field-hint">{text(language, "notConfirmed")}</p>
               {diagnosisGuidanceError && <p className="form-error" role="alert"><LocalText source={diagnosisGuidanceError} /></p>}
               {!diagnosisGuidance && !diagnosisGuidanceError && (
                 <p className="field-hint">{localizedText(language, "Loading reference information…", "பொதுத் தகவல் ஏற்றப்படுகிறது…")}</p>
               )}
               {diagnosisGuidance && (
                 <>
-                  <p>
-                    <strong>{text(language, "possibleCause")}:</strong>{" "}
-                    {causeDescription(diagnosisGuidance.disease_class, language)}
-                  </p>
+                  <p><strong>{text(language, "possibleCause")}:</strong> {causeDescription(diagnosisGuidance.disease_class, language)}</p>
                   {diagnosisGuidance.disease_class !== "Healthy" && (
                     <p><strong>{text(language, "lookFor")}:</strong> {shortText(translate(language, diagnosisGuidance.symptoms))}</p>
                   )}
-                  <p><strong>{result.uncertainty?.is_uncertain
-                    ? localizedText(language, "General prevention reference", "பொதுவான தடுப்பு தகவல்")
-                    : text(language, "whatToDo")}:</strong> {shortText(translate(language, diagnosisGuidance.preventive_guidance))}</p>
+                  <p><strong>{text(language, "whatToDo")}:</strong> {shortText(translate(language, diagnosisGuidance.preventive_guidance))}</p>
                   <details>
-                    <summary style={{ cursor: "pointer", fontWeight: "600", fontSize: "13px" }}>
-                      {text(language, "moreAdvice")}
-                    </summary>
+                    <summary style={{ cursor: "pointer", fontWeight: "600", fontSize: "13px" }}>{text(language, "moreAdvice")}</summary>
                     <p>{translate(language, diagnosisGuidance.symptoms)}</p>
                     <p><strong>{localizedText(language, "Prevention", "தடுப்பு")}:</strong> {translate(language, diagnosisGuidance.preventive_guidance)}</p>
                     <p><strong>{localizedText(language, "Monitor", "கண்காணிப்பு")}:</strong> {translate(language, diagnosisGuidance.monitoring_guidance)}</p>
-                    {!result.uncertainty?.is_uncertain && diagnosisGuidance.management_guidance && (
+                    {diagnosisGuidance.management_guidance && (
                       <p><strong>{localizedText(language, "Management", "மேலாண்மை")}:</strong> {translate(language, diagnosisGuidance.management_guidance)}</p>
                     )}
                     <small className="field-hint">{localizedText(language, "Source: ", "ஆதாரம்: ")}{diagnosisGuidance.source_reference}</small>
                   </details>
-                  <p className="field-hint">
-                    {text(language, "askExpert")}
-                  </p>
+                  <p className="field-hint">{text(language, "askExpert")}</p>
                 </>
               )}
             </section>}
-
-            {!result.uncertainty?.is_uncertain && <details style={{ marginTop: "8px" }}>
-              <summary style={{ cursor: "pointer", fontWeight: "600", fontSize: "13px" }}>
-                {localizedText(language, "Other model matches", "பிற மாதிரி முடிவுகள்")}
-              </summary>
-              <div style={{ padding: "8px 0" }}>
-                {result.alternative_predictions.map((item) => (
-                  <div key={item.disease_class} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", margin: "6px 0" }}>
-                    <span style={{ fontSize: "13px" }}>{diseaseLabel(item.disease_class, language)}: {(item.uncalibrated_score * 100).toFixed(1)}%</span>
-                    {result.status === "experimental" && (
-                      <span className={`risk-band-pill ${scoreBand(item.uncalibrated_score)}`}>
-                        {scoreBandLabel(scoreBand(item.uncalibrated_score), language)}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </details>}
-
-            {!result.uncertainty?.is_uncertain && result.predicted_class && result.uncalibrated_score !== null && (
-              <ModelBenchmarkComparison
-                module="leaf"
-                language={language}
-                currentScore={result.uncalibrated_score}
-                currentDisease={diseaseLabel(result.predicted_class, language)}
-              />
-            )}
           </section>
         )}
 
-        <button className="primary-button submit-button" disabled={!file || submitting}>
-          {submitting ? "Analyzing leaf…" : t.send}
+        <button className="primary-button submit-button" disabled={!file || !consentToImageAnalysis || submitting || translatingResult}>
+          {submitting ? t.analyzing : translatingResult ? t.updatingLanguage : t.send}
           <ArrowRight size={17} />
         </button>
         
       </form>
+
     </div>
   );
 }
@@ -1336,6 +1361,7 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
   }>>({});
   const [guidanceBatchLoading, setGuidanceBatchLoading] = useState(false);
   const guidanceBatchId = useRef(0);
+  const guidanceRequestedRef = useRef(false);
 
   const selectedFarm = farms.find((f) => f.id === farmId);
   const availableDiseases = environmentalDiseases.filter(
@@ -1408,6 +1434,7 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
     }
     setError("");
     setRiskResults([]);
+    guidanceRequestedRef.current = false;
     setGuidanceByDisease({});
     setLoading(true);
     if (availableDiseases.length === 0) {
@@ -1453,6 +1480,7 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
 
   function clearGuidance() {
     guidanceBatchId.current += 1;
+    guidanceRequestedRef.current = false;
     setGuidanceBatchLoading(false);
     setGuidanceByDisease({});
   }
@@ -1467,6 +1495,7 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
       return;
     }
     const requestId = ++guidanceBatchId.current;
+    guidanceRequestedRef.current = true;
     setError("");
     setGuidanceByDisease({});
     setGuidanceBatchLoading(true);
@@ -1491,6 +1520,65 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
       }
     }
   }
+
+  useEffect(() => {
+    if (guidanceRequestedRef.current) {
+      void analyzeAllWeather();
+    }
+  }, [language]);
+
+  function renderGuidanceLevels(levels: WeatherGuidance["risk_level"][]) {
+    return levels.map((level) => {
+      const diseases = environmentalDiseases.filter(
+        (disease) => guidanceByDisease[disease]?.guidance?.risk_level === level,
+      );
+      if (diseases.length === 0) return null;
+      return (
+        <section className="risk-band-section" key={level}>
+          <h2>
+            <span className={`risk-band-pill ${level}`}>{weatherRiskLabel(level, language)}</span>
+          </h2>
+          <div className="risk-disease-list">
+            {diseases.map((disease) => {
+              const guidance = guidanceByDisease[disease]?.guidance;
+              if (!guidance) return null;
+              return (
+                <article className="disease-guidance" key={disease}>
+                  <div className="risk-disease-heading">
+                    <h3>{diseaseLabel(disease, language)}</h3>
+                    <SpeechButton
+                      text={`${guidance.summary}. ${guidance.risk_reason}. ${guidance.actions.join(". ")}`}
+                      lang={language}
+                      label={localizedText(language, "Listen to advice", "ஆலோசனையைக் கேளுங்கள்")}
+                    />
+                  </div>
+                  <p><strong>{localizedText(language, "Why this weather may matter:", "இந்த வானிலை ஏன் முக்கியமாக இருக்கலாம்:")}</strong> {guidance.risk_reason}</p>
+                  <p><strong>{localizedText(language, "Weather effect:", "வானிலை தாக்கம்:")}</strong> {guidance.weather_effect}</p>
+                  <strong>{localizedText(language, "Recommended field actions", "பரிந்துரைக்கப்படும் வயல் நடவடிக்கைகள்")}</strong>
+                  <ul>{guidance.actions.map((action, index) => <li key={index}>{action}</li>)}</ul>
+                  {guidance.watch_for.length > 0 && (
+                    <>
+                      <strong>{localizedText(language, "Scouting signs", "கவனிக்க வேண்டிய அறிகுறிகள்")}</strong>
+                      <ul>{guidance.watch_for.map((sign, index) => <li key={index}>{sign}</li>)}</ul>
+                    </>
+                  )}
+                  <p className="field-hint">{guidance.limitations}</p>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      );
+    });
+  }
+
+  const hasModerateOrHighRisk = environmentalDiseases.some((disease) => {
+    const level = guidanceByDisease[disease]?.guidance?.risk_level;
+    return level === "high" || level === "moderate";
+  });
+  const hasInsufficientWeather = environmentalDiseases.some(
+    (disease) => guidanceByDisease[disease]?.guidance?.risk_level === "insufficient_data",
+  );
 
   return (
     <div className="page-enter">
@@ -1560,7 +1648,7 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
           </select>
 
             <p className="field-hint" style={{ marginTop: "14px" }}>
-              {localizedText(language, "Optional AI weather screening sends this farm's exact GPS coordinates, recent weather and crop stage to Google Gemini for each disease. It provides no calibrated percentage.", "விருப்பமான AI வானிலை மதிப்பீட்டிற்கு இந்தப் பண்ணையின் துல்லியமான GPS இடம், சமீபத்திய வானிலை மற்றும் பயிர் நிலை Google Gemini-க்கு ஒவ்வொரு நோய்க்கும் அனுப்பப்படும். இது உறுதிப்படுத்தப்பட்ட சதவீதத்தை வழங்காது.")}
+              {localizedText(language, "Optional AI weather screening sends this farm's exact GPS coordinates, recent weather and crop stage to a remote AI service for preliminary guidance on each disease. Results are experimental and not calibrated.", "விருப்பமான AI வானிலை மதிப்பீட்டிற்கு இந்தப் பண்ணையின் துல்லியமான GPS இடம், சமீபத்திய வானிலை மற்றும் பயிர் நிலை தொலைநிலை AI சேவைக்கு அனுப்பப்படும். ஒவ்வொரு நோய்க்குமான வழிகாட்டுதல் முதற்கட்டமானது; உறுதிப்படுத்தப்பட்ட சதவீதம் கிடையாது.")}
             </p>
             <button
               type="button"
@@ -1644,57 +1732,32 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
             error={weatherTrendsError}
             language={language}
           />
+          <SyntheticAleExplorer language={language} />
 
           {Object.keys(guidanceByDisease).length > 0 && (
             <section className="risk-results-groups" aria-live="polite">
               <div>
                 <h2>{localizedText(language, "Preliminary weather screening", "முதற்கட்ட வானிலை மதிப்பீடு")}</h2>
                 <p className="field-hint">
-                  {localizedText(language, "These AI-generated suitability categories and actions are based on available weather and farm context. They are not disease diagnoses or percentage probabilities.", "கிடைக்கும் வானிலை மற்றும் பண்ணை விவரங்களின் அடிப்படையில் AI உருவாக்கும் வகைகளும் நடவடிக்கைகளும் இவை. இவை நோய் கண்டறிதலோ சதவீத நிகழ்தகவோ அல்ல.")}
+                  {localizedText(language, "Uses this farm's current and recent weather to show preliminary disease suitability, not a confirmed diagnosis or percentage chance.", "இந்தப் பண்ணையின் தற்போதைய மற்றும் சமீபத்திய வானிலையை வைத்து முதற்கட்ட நோய் சாதகத்தன்மையைக் காட்டுகிறது; இது உறுதியான நோயறிதலோ சதவீத வாய்ப்போ அல்ல.")}
                 </p>
               </div>
-              {(["high", "moderate", "low", "insufficient_data"] as const).map((level) => {
-                const diseases = environmentalDiseases.filter((disease) => guidanceByDisease[disease]?.guidance?.risk_level === level);
-                if (diseases.length === 0) return null;
-                return (
-                  <section className="risk-band-section" key={level}>
-                    <h2>
-                      <span className={`risk-band-pill ${level}`}>
-                        {weatherRiskLabel(level, language)}
-                      </span>
-                    </h2>
-                    <div className="risk-disease-list">
-                      {diseases.map((disease) => {
-                        const guidance = guidanceByDisease[disease]?.guidance;
-                        if (!guidance) return null;
-                        return (
-                          <article className="disease-guidance" key={disease}>
-                            <div className="risk-disease-heading">
-                              <h3>{diseaseLabel(disease, language)}</h3>
-                              <SpeechButton
-                                text={`${guidance.summary}. ${guidance.risk_reason}. ${guidance.actions.join(". ")}`}
-                                lang={language}
-                                label={localizedText(language, "Listen to advice", "ஆலோசனையைக் கேளுங்கள்")}
-                              />
-                            </div>
-                            <p><strong>{localizedText(language, "Why this weather may matter:", "இந்த வானிலை ஏன் முக்கியமாக இருக்கலாம்:")}</strong> {guidance.risk_reason}</p>
-                            <p><strong>{localizedText(language, "Weather effect:", "வானிலை தாக்கம்:")}</strong> {guidance.weather_effect}</p>
-                            <strong>{localizedText(language, "Recommended field actions", "பரிந்துரைக்கப்படும் வயல் நடவடிக்கைகள்")}</strong>
-                            <ul>{guidance.actions.map((action, index) => <li key={index}>{action}</li>)}</ul>
-                            {guidance.watch_for.length > 0 && (
-                              <>
-                                <strong>{localizedText(language, "Scouting signs", "கவனிக்க வேண்டிய அறிகுறிகள்")}</strong>
-                                <ul>{guidance.watch_for.map((sign, index) => <li key={index}>{sign}</li>)}</ul>
-                              </>
-                            )}
-                            <p className="field-hint">{guidance.limitations}</p>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
-              })}
+              {!hasModerateOrHighRisk && (
+                <p className="field-hint">
+                  {hasInsufficientWeather
+                    ? localizedText(language, "There is not enough recent weather data to flag a disease. Keep scouting the crop.", "நோய் அபாயத்தை மதிப்பிட போதிய சமீபத்திய வானிலைத் தரவு இல்லை. பயிரைக் கண்காணிக்கவும்.")
+                    : localizedText(language, "No disease has moderate or high weather suitability in this screening. This does not rule out disease; continue scouting.", "இந்த மதிப்பீட்டில் எந்த நோய்க்கும் மிதமான அல்லது அதிக வானிலை சாதகத்தன்மை இல்லை. இதனால் நோய் இல்லை என்று உறுதியாகாது; தொடர்ந்து கண்காணிக்கவும்.")}
+                </p>
+              )}
+              {renderGuidanceLevels(["high", "moderate"])}
+              {(["low", "insufficient_data"] as const).some((level) =>
+                environmentalDiseases.some((disease) => guidanceByDisease[disease]?.guidance?.risk_level === level),
+              ) && (
+                <details className="settings-panel" style={{ marginTop: "10px" }}>
+                  <summary>{localizedText(language, "Show low or insufficient weather support", "குறைந்த அல்லது போதிய தரவில்லாத மதிப்பீடுகளைக் காட்டு")}</summary>
+                  {renderGuidanceLevels(["low", "insufficient_data"])}
+                </details>
+              )}
               {environmentalDiseases.filter((disease) => guidanceByDisease[disease]?.error).map((disease) => (
                 <p className="form-error" role="alert" key={disease}>
                   {diseaseLabel(disease, language)}: {guidanceByDisease[disease]?.error}
@@ -1785,16 +1848,95 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
             </section>
           )}
 
-          <div className="explain-banner compact" style={{ maxWidth: "100%", marginTop: 0 }}>
-            <CircleHelp />
-            <div>
-              <h3>{localizedText(language, "Weather and leaf photo", "வானிலை மற்றும் இலைப் படம்")}</h3>
-              <p>{localizedText(language, "The photo checks for visible signs. Weather alone cannot confirm disease.", "இலைப் படம் அறிகுறியைத் தேடும். வானிலை மட்டும் நோயை உறுதி செய்யாது.")}</p>
-            </div>
-          </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function SyntheticAleExplorer({ language }: { language: Language }) {
+  const [disease, setDisease] = useState<(typeof environmentalDiseases)[number]>("RedRot");
+  const [open, setOpen] = useState(false);
+  const [plot, setPlot] = useState<SyntheticAlePlot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const maxTreeShapImportance = plot
+    ? Math.max(...plot.tree_shap_importance.map((item) => item.mean_abs_shap), 0)
+    : 0;
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setPlot(null);
+    setLoading(true);
+    setUnavailable(false);
+    api<SyntheticAlePlot>(`/demo/ale/${disease}`)
+      .then((result) => { if (active) setPlot(result); })
+      .catch(() => { if (active) setUnavailable(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [disease, open]);
+
+  return (
+    <details className="synthetic-ale-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="synthetic-ale-summary">
+        <strong>{localizedText(language, "Synthetic ALE + TreeSHAP graphs", "செயற்கை ALE + TreeSHAP வரைபடங்கள்")}</strong>
+        <span>{localizedText(language, "Click to view or hide charts", "வரைபடங்களைக் காண அல்லது மறைக்க அழுத்தவும்")}</span>
+      </summary>
+      <div className="synthetic-ale-content">
+        <div className="synthetic-ale-heading">
+          <div>
+            <p>{localizedText(language, "These charts explain a synthetic XGBoost model; they are not derived from this farm, a time trend, or a disease prediction.", "இந்த வரைபடங்கள் synthetic XGBoost மாதிரியை விளக்குகின்றன; இவை இந்தப் பண்ணைத் தரவிலிருந்து உருவானவையோ, காலநிலைப் போக்கோ, நோய் கணிப்போ அல்ல.")}</p>
+          </div>
+          <label className="field-label synthetic-ale-select">
+            {localizedText(language, "Disease", "நோய்")}
+            <select
+              className="text-input"
+              value={disease}
+              onChange={(event) => {
+                const selectedDisease = environmentalDiseases.find((candidate) => candidate === event.target.value);
+                if (selectedDisease) setDisease(selectedDisease);
+              }}
+            >
+              {environmentalDiseases.map((diseaseClass) => (
+                <option key={diseaseClass} value={diseaseClass}>{diseaseLabel(diseaseClass, language)}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {loading && <p className="field-hint" role="status">{localizedText(language, "Loading synthetic explanation charts…", "செயற்கை விளக்க வரைபடங்கள் ஏற்றப்படுகின்றன…")}</p>}
+        {unavailable && <p className="field-hint" role="status">{localizedText(language, "Synthetic explanation charts are unavailable in this environment.", "இந்த சூழலில் synthetic விளக்க வரைபடங்கள் கிடைக்கவில்லை.")}</p>}
+        {plot && !loading && (
+          <>
+            <section className="synthetic-treeshap-chart" role="img" aria-label={localizedText(language, "Synthetic model TreeSHAP global feature importance; not a farm-specific prediction.", "Synthetic மாதிரியின் TreeSHAP அம்ச முக்கியத்துவம்; இது பண்ணைக்கான நோய் கணிப்பு அல்ல.")}>
+              <div className="shap-chart-heading">
+                <strong>{localizedText(language, "TreeSHAP feature importance (mean absolute value)", "TreeSHAP அம்ச முக்கியத்துவம் (சராசரி முழு மதிப்பு)")}</strong>
+                <span>{localizedText(language, "Synthetic model", "Synthetic மாதிரி")}</span>
+              </div>
+              {plot.tree_shap_importance.map(({ feature, mean_abs_shap }) => {
+                const width = maxTreeShapImportance > 0 ? (mean_abs_shap / maxTreeShapImportance) * 100 : 0;
+                return (
+                  <div className="shap-chart-row" key={feature}>
+                    <div className="shap-chart-label">
+                      <span>{riskFeatureLabel(feature, language)}</span>
+                      <strong>{mean_abs_shap.toFixed(5)}</strong>
+                    </div>
+                    <div className="synthetic-treeshap-track" aria-hidden="true">
+                      <span style={{ width: `${width}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+            <img
+              className="synthetic-ale-image"
+              src={`data:image/png;base64,${plot.image_base64}`}
+              alt={localizedText(language, `Synthetic ALE feature-effect curves for ${diseaseLabel(disease, language)}; not a real weather trend or disease prediction.`, `${diseaseLabel(disease, language)} நோய்க்கான synthetic ALE அம்ச விளைவு வளைவுகள்; உண்மையான வானிலைப் போக்கோ நோய் கணிப்போ அல்ல.`)}
+            />
+          </>
+        )}
+      </div>
+    </details>
   );
 }
 

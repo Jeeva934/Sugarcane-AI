@@ -80,21 +80,25 @@ export type UncertaintyInfo = {
   margin_to_second: number;
   confidence_level: "high" | "moderate" | "low / uncertain";
   reason: string | null;
+  reason_code?: "classes_too_close" | "score_below_threshold" | "high_entropy" | null;
 };
 
 export type DiagnosisResult = {
   status: string;
+  image_type: "sugarcane_leaf" | "not_sugarcane_leaf" | "unclear";
   predicted_class: string | null;
+  confidence_level: "high" | "medium" | "low";
   uncalibrated_score: number | null;
   alternative_predictions: { disease_class: string; uncalibrated_score: number }[];
   model_version: string;
   processing_time_ms: number;
   warning: string;
   saved_to_history: boolean;
-  explanation?: string | null;
-  heatmap_base64?: string | null;
-  image_quality?: ImageQuality;
-  uncertainty?: UncertaintyInfo;
+  explanation: string;
+  visible_signs: string[];
+  recommended_actions: string[];
+  heatmap_base64: string | null;
+  assessment_conflict: boolean;
 };
 
 export type RiskDriver = {
@@ -242,6 +246,17 @@ export type WeatherGuidance = {
 
 export type WeatherGuidanceBatch = {
   results: WeatherGuidance[];
+};
+
+export type SyntheticAlePlot = {
+  synthetic_demo_only: true;
+  disease_class: string;
+  image_base64: string;
+  tree_shap_importance: {
+    feature: string;
+    mean_abs_shap: number;
+  }[];
+  warning: string;
 };
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";

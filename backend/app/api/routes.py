@@ -36,6 +36,10 @@ from app.schemas import (
     WeatherGuidanceRequest,
 )
 from app.services.image_classifier import ImageModelUnavailable, classify_image
+from app.services.gemini_leaf_diagnosis import (
+    GeminiLeafDiagnosisError,
+    analyze_leaf_image,
+)
 from app.services.gemini_weather_guidance import (
     WeatherGuidanceError,
     generate_weather_guidance,
@@ -44,6 +48,8 @@ from app.services.gemini_weather_guidance import (
 )
 from app.services.synthetic_demo_predictor import (
     SyntheticDemoUnavailable,
+    load_synthetic_ale_plot,
+    load_synthetic_tree_shap_importance,
     run_synthetic_fusion_demo,
 )
 from app.services.verified_risk_predictor import (
@@ -525,6 +531,7 @@ def analyze_all_weather_guidance(
             "display_name": entry.display_name,
             "symptoms": entry.symptoms,
             "monitoring_guidance": entry.monitoring_guidance,
+            "preventive_guidance": entry.preventive_guidance,
         }
         for entry in knowledge_entries
     }
@@ -832,6 +839,9 @@ def risk_explanation(prediction_id: str, user: User = Depends(get_current_user),
 @router.post("/diagnosis/predict")
 async def diagnose(
     file: UploadFile = File(...),
+    consent_to_external_processing: bool = Form(default=False),
+    language_code: str = Form(default="en"),
+    save_to_history: bool = Form(default=True),
     farm_id: str | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -849,57 +859,153 @@ async def diagnose(
         image.verify()
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=415, detail="Uploaded content is not a supported image.") from exc
-    if not settings.enable_experimental_image_model or not settings.resolved_image_model_path.is_file():
-        raise HTTPException(status_code=503, detail={"code": "image_model_unavailable", "message": "The experimental image model is disabled or no validated artifact is configured. No diagnosis was generated.", "validation_ms": round((perf_counter() - started) * 1000)})
+    if not consent_to_external_processing:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "external_image_consent_required",
+                "message": "Consent is required before sending this image to Google for analysis.",
+            },
+        )
+    if not settings.gemini_api_key.strip():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "image_analysis_not_configured",
+                "message": "Image analysis is not configured. No diagnosis was generated.",
+            },
+        )
+    knowledge_language = "ta" if language_code == "ta" else "en"
+    disease_reference = [
+        {"disease_class": entry.disease_class, "symptoms": entry.symptoms}
+        for entry in db.scalars(
+            select(DiseaseKnowledge).where(
+                DiseaseKnowledge.disease_class.in_(("Healthy", "Mosaic", "RedRot", "Rust", "Yellow")),
+                DiseaseKnowledge.language_code == knowledge_language,
+                DiseaseKnowledge.is_published.is_(True),
+            )
+        ).all()
+    ]
     try:
-        result = await run_in_threadpool(classify_image, raw)
-    except ImageModelUnavailable as exc:
-        raise HTTPException(status_code=503, detail={"code": "image_model_unavailable", "message": str(exc)}) from exc
+        analysis = await run_in_threadpool(
+            analyze_leaf_image,
+            image_bytes=raw,
+            api_key=settings.gemini_api_key.strip(),
+            model=settings.gemini_model,
+            language_code=language_code,
+            disease_reference=disease_reference,
+        )
+    except GeminiLeafDiagnosisError as exc:
+        if exc.code == "unsupported_language":
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": "Select a supported language."}) from exc
+        status_code = 429 if exc.code == "provider_rate_limited" else 502
+        if exc.code == "provider_timeout":
+            status_code = 504
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "code": exc.code,
+                "message": "Image analysis could not be completed. Try again later.",
+            },
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
 
-    uncertainty = result.get("uncertainty") or {}
-    is_uncertain = uncertainty.get("is_uncertain", False)
-    if is_uncertain:
-        result.update({
-            "status": "uncertain",
-            "predicted_class": None,
-            "uncalibrated_score": None,
-            "alternative_predictions": [],
-            "class_scores": {},
-            "heatmap_base64": None,
-        })
-
-    record = ImageDiagnosis(
-        user_id=user.id,
-        farm_id=farm_id,
-        image_storage_key=None,
-        predicted_class=None if is_uncertain else result["predicted_class"],
-        confidence=None if is_uncertain else result["uncalibrated_score"],
-        alternative_predictions=result["alternative_predictions"],
-        classifier_model_version=result["model_version"],
-        processing_time_ms=result["processing_time_ms"],
-        status="uncertain" if is_uncertain else "experimental",
-        uncertainty_reason=(
-            result.get("uncertainty", {}).get("reason")
-            or "Uncalibrated output; independent field validation and calibration are incomplete."
-        ),
+    subject = analysis["subject"]
+    condition = analysis["condition"]
+    confidence_level = analysis["confidence"]
+    assessment_conflict = False
+    supporting_scan = None
+    local_model_available = (
+        settings.enable_experimental_image_model
+        and settings.image_model_path
+        and settings.resolved_image_model_path.is_file()
     )
-    db.add(record)
-    db.flush()
-    if result.get("heatmap_base64"):
-        db.add(Explanation(
-            prediction_type="image_diagnosis",
-            prediction_id=record.id,
-            explanation_type="grad_cam_plus_plus",
-            structured_result={"heatmap_base64": result["heatmap_base64"]},
-            model_version=result["model_version"],
-        ))
-    record_audit(db, user, "diagnosis.experimental_generated", "image_diagnosis", record.id, {"saved_to_history": True, "image_stored": False})
-    db.commit()
-    db.refresh(record)
-    result["saved_to_history"] = True
-    return result
+    if subject == "sugarcane_leaf" and local_model_available:
+        try:
+            supporting_scan = await run_in_threadpool(classify_image, raw)
+        except (ImageModelUnavailable, RuntimeError, ValueError) as exc:
+            logger.warning("Supporting image scan could not be generated: %s", exc)
+        else:
+            local_class = supporting_scan.get("predicted_class")
+            valid_classes = {"Healthy", "Mosaic", "RedRot", "Rust", "Yellow"}
+            if (
+                confidence_level == "medium"
+                and condition in valid_classes
+                and local_class in valid_classes
+                and local_class != condition
+            ):
+                condition = local_class
+                confidence_level = "low"
+                assessment_conflict = True
+
+    has_prediction = (
+        subject == "sugarcane_leaf"
+        and condition not in {"uncertain", "not_applicable"}
+        and (confidence_level in {"high", "medium"} or assessment_conflict)
+    )
+    image_type = "sugarcane_leaf" if subject == "sugarcane_leaf" else (
+        "not_sugarcane_leaf"
+        if subject == "not_sugarcane_leaf" and confidence_level == "high"
+        else "unclear"
+    )
+    predicted_class = condition if has_prediction else None
+    result_status = (
+        "classified" if confidence_level == "high" and not assessment_conflict else "possible"
+    ) if has_prediction else (
+        "not_sugarcane_leaf" if image_type == "not_sugarcane_leaf" else "uncertain"
+    )
+    heatmap_base64 = (
+        supporting_scan.get("heatmap_base64")
+        if has_prediction and supporting_scan and supporting_scan.get("predicted_class") == predicted_class
+        else None
+    )
+    processing_time_ms = round((perf_counter() - started) * 1000)
+    warning = "This image screening is preliminary and may be wrong. Confirm symptoms with an agricultural expert before treatment."
+    model_version = "image-screening-v1"
+
+    if save_to_history:
+        record = ImageDiagnosis(
+            user_id=user.id,
+            farm_id=farm_id,
+            image_storage_key=None,
+            predicted_class=predicted_class,
+            confidence=None,
+            alternative_predictions=[],
+            classifier_model_version=model_version,
+            processing_time_ms=processing_time_ms,
+            status="experimental" if has_prediction else ("not_leaf" if result_status == "not_sugarcane_leaf" else "uncertain"),
+            uncertainty_reason=None if has_prediction else analysis["explanation"],
+        )
+        db.add(record)
+        db.flush()
+        record_audit(
+            db,
+            user,
+            "diagnosis.image_screened",
+            "image_diagnosis",
+            record.id,
+            {"saved_to_history": True, "image_stored": False, "external_processing_consent": True},
+        )
+        db.commit()
+        db.refresh(record)
+    return {
+        "status": result_status,
+        "image_type": image_type,
+        "predicted_class": predicted_class,
+        "confidence_level": confidence_level,
+        "uncalibrated_score": None,
+        "alternative_predictions": [],
+        "model_version": model_version,
+        "processing_time_ms": processing_time_ms,
+        "warning": warning,
+        "saved_to_history": save_to_history,
+        "explanation": "" if assessment_conflict else analysis["explanation"],
+        "visible_signs": [] if assessment_conflict else analysis["visible_signs"],
+        "recommended_actions": analysis["recommended_actions"] if has_prediction and not assessment_conflict else [],
+        "heatmap_base64": heatmap_base64,
+        "assessment_conflict": assessment_conflict,
+    }
 
 
 @router.post("/demo/fusion/predict")
@@ -988,6 +1094,33 @@ async def synthetic_fusion_demo(
             "freshness": "current" if fresh_observation else "cached",
         },
         "saved_to_history": False,
+    }
+
+
+@router.get("/demo/ale/{disease_class}")
+def synthetic_ale_demo(
+    disease_class: str,
+    user: User = Depends(get_current_user),
+):
+    if settings.app_env.lower() == "production":
+        raise HTTPException(status_code=404, detail="Not found.")
+    try:
+        image_base64 = load_synthetic_ale_plot(disease_class)
+        tree_shap_importance = load_synthetic_tree_shap_importance(disease_class)
+    except SyntheticDemoUnavailable as exc:
+        if disease_class not in {"Mosaic", "RedRot", "Rust", "Yellow", "Wilt"}:
+            raise HTTPException(status_code=404, detail="No synthetic ALE plot is available for this disease.") from exc
+        logger.warning("Synthetic ALE plot is unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail="Synthetic ALE plot is unavailable.") from exc
+    return {
+        "synthetic_demo_only": True,
+        "disease_class": disease_class,
+        "image_base64": image_base64,
+        "tree_shap_importance": tree_shap_importance,
+        "warning": (
+            "Synthetic model only. ALE curves and TreeSHAP values reflect arbitrary synthetic training data, "
+            "not real weather, disease observations, or farm-specific predictions."
+        ),
     }
 
 

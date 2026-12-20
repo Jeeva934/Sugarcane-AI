@@ -5,7 +5,6 @@ from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
-import cv2
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
@@ -120,11 +119,16 @@ def compute_gradcam_overlay(torch, model, preprocess, orig_image: Image.Image, t
         cam_np = cam.squeeze().detach().cpu().numpy()
 
         w, h = orig_image.size
-        cam_resized = cv2.resize(cam_np, (w, h))
-        cam_uint8 = np.uint8(255 * cam_resized)
-
-        colormap = cv2.applyColorMap(cam_uint8, cv2.COLORMAP_JET)
-        colormap = cv2.cvtColor(colormap, cv2.COLOR_BGR2RGB)
+        cam_resized = np.asarray(
+            Image.fromarray(cam_np.astype(np.float32), mode="F").resize(
+                (w, h), Image.Resampling.BILINEAR
+            ),
+            dtype=np.float32,
+        )
+        red = np.clip(1.5 - np.abs(4 * cam_resized - 3), 0, 1)
+        green = np.clip(1.5 - np.abs(4 * cam_resized - 2), 0, 1)
+        blue = np.clip(1.5 - np.abs(4 * cam_resized - 1), 0, 1)
+        colormap = np.uint8(np.stack((red, green, blue), axis=-1) * 255)
 
         orig_np = np.array(orig_image)
         blended = np.uint8(orig_np * 0.5 + colormap * 0.5)
@@ -138,6 +142,7 @@ def compute_gradcam_overlay(torch, model, preprocess, orig_image: Image.Image, t
 
 def assess_image_quality(image: Image.Image) -> dict:
     try:
+        import cv2
         img_np = np.array(image.convert("RGB"))
         gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
         
@@ -193,12 +198,16 @@ def assess_prediction_uncertainty(scores: list[float], ranked: list[dict]) -> di
 
     if margin < 0.35:
         reason = f"Model classes are too close to distinguish reliably (margin {margin * 100:.1f}%)."
+        reason_code = "classes_too_close"
     elif top_score < 0.75:
         reason = f"The top model score ({top_score * 100:.1f}%) is below the conservative review threshold."
+        reason_code = "score_below_threshold"
     elif entropy > 1.80:
         reason = "The model score distribution remains uncertain."
+        reason_code = "high_entropy"
     else:
         reason = None
+        reason_code = None
 
     return {
         "is_uncertain": is_uncertain,
@@ -206,6 +215,7 @@ def assess_prediction_uncertainty(scores: list[float], ranked: list[dict]) -> di
         "margin_to_second": round(margin, 3),
         "confidence_level": "high" if is_high_confidence else "low / uncertain",
         "reason": reason,
+        "reason_code": reason_code,
     }
 
 
