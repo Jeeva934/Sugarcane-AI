@@ -124,7 +124,7 @@ def test_upload_content_is_validated_not_just_extension(client):
     assert response.status_code == 415
 
 
-def test_experimental_image_result_is_labeled_uncalibrated_and_not_saved(client, monkeypatch, tmp_path):
+def test_uncertain_image_result_does_not_expose_a_disease_prediction(client, monkeypatch, tmp_path):
     from io import BytesIO
 
     import app.api.routes as routes
@@ -148,6 +148,13 @@ def test_experimental_image_result_is_labeled_uncalibrated_and_not_saved(client,
             "explanation": None,
             "warning": "Not a confirmed diagnosis.",
             "saved_to_history": False,
+            "uncertainty": {
+                "is_uncertain": True,
+                "predictive_entropy": 1.4,
+                "margin_to_second": 0.1,
+                "confidence_level": "low / uncertain",
+                "reason": "The top model score is below the conservative review threshold.",
+            },
         },
     )
     buffer = BytesIO()
@@ -158,13 +165,17 @@ def test_experimental_image_result_is_labeled_uncalibrated_and_not_saved(client,
         files={"file": ("leaf.jpg", buffer.getvalue(), "image/jpeg")},
     )
     assert response.status_code == 200
-    assert response.json()["status"] == "experimental"
-    assert response.json()["uncalibrated_score"] == 0.72
+    assert response.json()["status"] == "uncertain"
+    assert response.json()["predicted_class"] is None
+    assert response.json()["uncalibrated_score"] is None
+    assert response.json()["alternative_predictions"] == []
     assert response.json()["saved_to_history"] is True
     history = client.get("/api/v1/diagnosis/history")
     assert history.status_code == 200
     assert len(history.json()) == 1
-    assert history.json()[0]["status"] == "experimental"
+    assert history.json()[0]["status"] == "uncertain"
+    assert history.json()[0]["predicted_class"] is None
+    assert history.json()[0]["confidence"] is None
 
 
 def test_experimental_model_file_is_not_used_without_opt_in(client, monkeypatch, tmp_path):
@@ -200,6 +211,30 @@ def test_readiness_marks_opted_in_image_model_as_experimental(client, monkeypatc
     response = client.get("/api/v1/health/ready")
     assert response.status_code == 200
     assert response.json()["checks"]["image_model"] == "experimental_enabled"
+
+
+def test_weather_trends_returns_daily_weather_for_owned_farm(client, monkeypatch):
+    import app.api.routes as routes
+
+    register(client)
+    farm = client.post(
+        "/api/v1/farms",
+        json={"name": "Trend field", "latitude": 10.5, "longitude": 78.2},
+    ).json()
+    trends = {
+        "provider": "Open-Meteo",
+        "available_days": 2,
+        "days": [
+            {"date": "2026-12-19", "mean_temperature_c": 25.0, "mean_relative_humidity_pct": 80.0, "total_precipitation_mm": 1.2},
+            {"date": "2026-12-20", "mean_temperature_c": 26.0, "mean_relative_humidity_pct": 78.0, "total_precipitation_mm": 0.0},
+        ],
+    }
+    monkeypatch.setattr(routes, "fetch_recent_weather_context", lambda farm, end_at: trends)
+
+    response = client.get(f"/api/v1/weather/trends?farm_id={farm['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == trends
 
 
 def test_weather_refresh_caches_provider_data_and_marks_fallback_stale(client, monkeypatch):

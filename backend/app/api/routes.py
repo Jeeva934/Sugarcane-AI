@@ -366,6 +366,12 @@ def weather_history(farm_id: str, user: User = Depends(get_current_user), db: Se
     return {"status": "available" if observations else "unavailable", "provider": "Open-Meteo", "cached": True, "observations": observations, "unavailable_fields": ["temperature_min", "temperature_max"]}
 
 
+@router.get("/weather/trends")
+def weather_trends(farm_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    farm = owned_farm(farm_id, user, db)
+    return fetch_recent_weather_context(farm, datetime.now(timezone.utc))
+
+
 @router.post("/weather/refresh")
 def refresh_weather(farm_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     farm = owned_farm(farm_id, user, db)
@@ -852,16 +858,28 @@ async def diagnose(
     except ValueError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
 
+    uncertainty = result.get("uncertainty") or {}
+    is_uncertain = uncertainty.get("is_uncertain", False)
+    if is_uncertain:
+        result.update({
+            "status": "uncertain",
+            "predicted_class": None,
+            "uncalibrated_score": None,
+            "alternative_predictions": [],
+            "class_scores": {},
+            "heatmap_base64": None,
+        })
+
     record = ImageDiagnosis(
         user_id=user.id,
         farm_id=farm_id,
         image_storage_key=None,
-        predicted_class=result["predicted_class"],
-        confidence=result["uncalibrated_score"],
+        predicted_class=None if is_uncertain else result["predicted_class"],
+        confidence=None if is_uncertain else result["uncalibrated_score"],
         alternative_predictions=result["alternative_predictions"],
         classifier_model_version=result["model_version"],
         processing_time_ms=result["processing_time_ms"],
-        status="experimental",
+        status="uncertain" if is_uncertain else "experimental",
         uncertainty_reason=(
             result.get("uncertainty", {}).get("reason")
             or "Uncalibrated output; independent field validation and calibration are incomplete."

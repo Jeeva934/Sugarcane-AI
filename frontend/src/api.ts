@@ -84,8 +84,8 @@ export type UncertaintyInfo = {
 
 export type DiagnosisResult = {
   status: string;
-  predicted_class: string;
-  uncalibrated_score: number;
+  predicted_class: string | null;
+  uncalibrated_score: number | null;
   alternative_predictions: { disease_class: string; uncalibrated_score: number }[];
   model_version: string;
   processing_time_ms: number;
@@ -202,6 +202,19 @@ export type WeatherObservation = {
     wind_speed: number | null;
   };
   message?: string | null;
+};
+
+export type WeatherTrendDay = {
+  date: string;
+  mean_temperature_c: number | null;
+  mean_relative_humidity_pct: number | null;
+  total_precipitation_mm: number | null;
+};
+
+export type WeatherTrends = {
+  provider: string;
+  available_days: number;
+  days: WeatherTrendDay[];
 };
 
 export type WeatherGuidance = {

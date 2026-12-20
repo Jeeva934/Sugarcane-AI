@@ -126,6 +126,72 @@
   margin-top: 18px;
   box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
 }
+.weather-trend-card {
+  margin-bottom: 18px;
+  padding: 18px;
+  border: 1px solid #dbe5e5;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
+}
+.weather-trend-heading,
+.weather-trend-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.weather-trend-heading {
+  color: #0f766e;
+}
+.weather-trend-heading h2 {
+  margin: 0;
+  color: #163332;
+  font-size: 17px;
+}
+.weather-trend-heading p,
+.weather-trend-source {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+.weather-trend-controls {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.weather-trend-controls button {
+  padding: 6px 10px;
+  border: 1px solid #dbe5e5;
+  border-radius: 16px;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+  font-size: 12px;
+}
+.weather-trend-controls button[aria-pressed="true"] {
+  border-color: #0f766e;
+  background: #ecfdf5;
+  color: #115e59;
+  font-weight: 700;
+}
+.weather-trend-svg {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  overflow: visible;
+}
+.weather-trend-svg line {
+  stroke: #e2e8f0;
+  stroke-dasharray: 4 4;
+}
+.weather-trend-svg text {
+  fill: #64748b;
+  font-size: 10px;
+}
+.weather-trend-source {
+  text-align: right;
+}
 .risk-header-row {
   display: flex;
   justify-content: space-between;
@@ -391,29 +457,6 @@
   line-height: 1.5;
 }
 
-.mode-toggle {
-  display: inline-flex;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  overflow: hidden;
-  margin-bottom: 12px;
-}
-.mode-toggle button {
-  padding: 6px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  background: #f1f5f9;
-  color: #475569;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.mode-toggle button.active {
-  background: #2e7d32;
-  color: #ffffff;
-}
 .check-row{display:flex;align-items:flex-start;gap:10px;margin:12px 0;color:#58685d;font-size:12px;line-height:1.55}.check-row input{margin-top:3px;flex-shrink:0}.assessment-form textarea.text-input{resize:vertical;min-height:84px;padding:12px}
 .crop-suggestions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}.crop-suggestion{border:1px solid #d5e0d4;border-radius:20px;background:#f5f8f4;color:var(--green);padding:6px 11px;font-size:12px;font-weight:600}.crop-suggestion:hover{background:#eaf1e9}
 

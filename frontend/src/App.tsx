@@ -1,13 +1,14 @@
 import { createContext, FormEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowRight, BookOpen, Check, ChevronDown, CircleHelp, CloudSun,
-  Cpu, Eye, Globe2, History, Leaf, LogOut, MapPin, Menu, Pause, Play, Plus,
+  Eye, Globe2, History, Leaf, LogOut, MapPin, Menu, Pause, Play, Plus,
   Square,
-  Settings, ShieldCheck, Sparkles, Sprout, TrendingUp, Upload, Volume2, Wifi, WifiOff, X
+  Settings, ShieldCheck, Sprout, TrendingUp, Upload, Volume2, Wifi, WifiOff, X
 } from "lucide-react";
 import {
   api, DiagnosisHistory, DiagnosisResult, downloadVerifiedTrainingData, Farm, Knowledge, ModelVersion,
-  PendingDiseaseObservation, RiskHistory, RiskResult, User, WeatherGuidance, WeatherGuidanceBatch, WeatherObservation
+  PendingDiseaseObservation, RiskHistory, RiskResult, User, WeatherGuidance, WeatherGuidanceBatch, WeatherObservation,
+  WeatherTrendDay, WeatherTrends
 } from "./api";
 import { languageOptions, Language, navigation, text, translate } from "./i18n";
 
@@ -68,6 +69,112 @@ function weatherRiskLabel(level: WeatherGuidance["risk_level"], language: Langua
     high: localizedText(language, "High preliminary weather risk", "முதற்கட்ட வானிலை அபாயம் அதிகம்"),
   };
   return labels[level];
+}
+
+function WeatherTrendChart({
+  data,
+  loading,
+  error,
+  language,
+}: {
+  data: WeatherTrendDay[];
+  loading: boolean;
+  error: string;
+  language: Language;
+}) {
+  const [metric, setMetric] = useState<"temperature" | "humidity" | "rainfall">("temperature");
+  const metrics = {
+    temperature: {
+      label: localizedText(language, "Temperature", "வெப்பநிலை"),
+      value: (day: WeatherTrendDay) => day.mean_temperature_c,
+      unit: "°C",
+      color: "#0f766e",
+    },
+    humidity: {
+      label: localizedText(language, "Humidity", "ஈரப்பதம்"),
+      value: (day: WeatherTrendDay) => day.mean_relative_humidity_pct,
+      unit: "%",
+      color: "#2563eb",
+    },
+    rainfall: {
+      label: localizedText(language, "Rainfall", "மழை"),
+      value: (day: WeatherTrendDay) => day.total_precipitation_mm,
+      unit: "mm",
+      color: "#7c3aed",
+    },
+  } as const;
+  const selectedMetric = metrics[metric];
+  const values = data.map((day) => selectedMetric.value(day));
+  const availableValues = values.filter((value): value is number => value !== null && Number.isFinite(value));
+
+  let chart = null;
+  if (availableValues.length > 0) {
+    const minValue = metric === "rainfall" ? 0 : Math.min(...availableValues);
+    const maxValue = Math.max(...availableValues);
+    const range = maxValue - minValue || 1;
+    const points = values.flatMap((value, index) => value === null || !Number.isFinite(value) ? [] : [{
+      x: 44 + (data.length <= 1 ? 0 : index * 512 / (data.length - 1)),
+      y: 170 - ((value - minValue) / range) * 128,
+      value,
+      date: data[index].date,
+    }]);
+    chart = (
+      <svg className="weather-trend-svg" viewBox="0 0 600 220" role="img" aria-label={`${selectedMetric.label} over the last seven days`}>
+        <line x1="44" y1="42" x2="556" y2="42" />
+        <line x1="44" y1="106" x2="556" y2="106" />
+        <line x1="44" y1="170" x2="556" y2="170" />
+        <text x="38" y="34" textAnchor="end">{maxValue.toFixed(1)}{selectedMetric.unit}</text>
+        <text x="38" y="178" textAnchor="end">{minValue.toFixed(1)}{selectedMetric.unit}</text>
+        {points.length > 1 && (
+          <polyline
+            points={points.map((point) => `${point.x},${point.y}`).join(" ")}
+            fill="none"
+            stroke={selectedMetric.color}
+            strokeWidth="3"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
+        {points.map((point) => (
+          <g key={point.date}>
+            <circle cx={point.x} cy={point.y} r="4" fill={selectedMetric.color} />
+            <text x={point.x} y="202" textAnchor="middle">{point.date.slice(5)}</text>
+          </g>
+        ))}
+      </svg>
+    );
+  }
+
+  return (
+    <section className="weather-trend-card" aria-live="polite">
+      <div className="weather-trend-heading">
+        <div>
+          <h2>{localizedText(language, "Weather trend", "வானிலை போக்கு")}</h2>
+          <p>{localizedText(language, "Daily farm weather estimates · last 7 days", "பண்ணைக்கான தினசரி வானிலை மதிப்பீடு · கடந்த 7 நாட்கள்")}</p>
+        </div>
+        <TrendingUp aria-hidden="true" size={20} />
+      </div>
+      <div className="weather-trend-controls" aria-label={localizedText(language, "Weather chart metric", "வானிலை வரைபட அளவீடு")}>
+        {(Object.keys(metrics) as Array<keyof typeof metrics>).map((key) => (
+          <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}>
+            {metrics[key].label}
+          </button>
+        ))}
+      </div>
+      {loading ? (
+        <p className="field-hint">{localizedText(language, "Loading recent weather…", "சமீபத்திய வானிலை ஏற்றப்படுகிறது…")}</p>
+      ) : error ? (
+        <p className="field-hint" role="status">{error}</p>
+      ) : chart ? (
+        <>
+          {chart}
+          <p className="weather-trend-source">{localizedText(language, "Source: Open-Meteo · estimates, not field sensors", "ஆதாரம்: Open-Meteo · மதிப்பீடுகள், வயல் உணரிகள் அல்ல")}</p>
+        </>
+      ) : (
+        <p className="field-hint">{localizedText(language, "No recent weather readings are available to graph.", "வரைபடம் காட்ட சமீபத்திய வானிலை அளவீடுகள் இல்லை.")}</p>
+      )}
+    </section>
+  );
 }
 
 function statusLabel(status: string, language: Language) {
@@ -504,7 +611,7 @@ const copy = {
     transparent: "Scientific honesty & transparency",
     transparentBody: "Image diagnosis identifies visible leaf patterns. Environmental models require verified weather-linked disease records and do not claim a future forecast.",
     chooseImage: "Choose a sugarcane leaf image",
-    imageHelp: "Upload a clear, focused photo of an affected leaf. Natural daylight produces best accuracy.",
+    imageHelp: "Upload a clear close-up of one sugarcane leaf only. Do not upload objects or other plants.",
     upload: "Select leaf photo",
     send: "Submit for diagnosis",
     uploadNone: "No image selected",
@@ -538,8 +645,6 @@ const copy = {
     failed: "An error occurred",
     admin: "Admin",
     offline: "Offline mode ready",
-    serverInference: "Cloud Server Model",
-    onDeviceInference: "On-Device / Offline Mode",
     qualityTitle: "Image Quality Inspection",
     blurLabel: "Focus / Sharpness",
     lightingLabel: "Lighting",
@@ -592,7 +697,7 @@ const copy = {
     transparent: "வெளிப்படைத்தன்மை மற்றும் நம்பகத்தன்மை",
     transparentBody: "இலைப் பட ஆய்வு காணக்கூடிய அறிகுறிகளை அடையாளம் காட்டும். வானிலை சார்ந்த மாதிரிக்கு சரிபார்க்கப்பட்ட நோய் பதிவுகள் தேவை; எதிர்கால கணிப்பு எனக் கூறாது.",
     chooseImage: "கரும்பு இலைப் படத்தைத் தேர்ந்தெடுக்கவும்",
-    imageHelp: "பாதிக்கப்பட்ட இலையை நல்ல பகல் வெளிச்சத்தில் தெளிவாகப் படம் எடுக்கவும்.",
+    imageHelp: "ஒரு கரும்பு இலையின் தெளிவான நெருக்கமான படத்தை மட்டும் பதிவேற்றவும். பொருட்கள் அல்லது வேறு தாவரங்களைப் பதிவேற்ற வேண்டாம்.",
     upload: "படத்தைப் பதிவேற்றவும்",
     send: "நோயறிதலுக்குச் சமர்ப்பிக்கவும்",
     uploadNone: "படம் தேர்ந்தெடுக்கப்படவில்லை",
@@ -626,8 +731,6 @@ const copy = {
     failed: "பிழை ஏற்பட்டது",
     admin: "நிர்வாகம்",
     offline: "இணையமற்ற பயன்முறை தயார்",
-    serverInference: "முழுமையான சர்வர் மாதிரி",
-    onDeviceInference: "சாதன நேரடி பயன்முறை (Offline)",
     qualityTitle: "படத் தர ஆய்வு",
     blurLabel: "தெளிவுத்தன்மை",
     lightingLabel: "ஒளி அளவு",
@@ -947,14 +1050,13 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
   const [diagnosisGuidance, setDiagnosisGuidance] = useState<Knowledge | null>(null);
   const [diagnosisGuidanceError, setDiagnosisGuidanceError] = useState("");
   const [showHeatmap, setShowHeatmap] = useState(true);
-  const [inferenceMode, setInferenceMode] = useState<"server" | "on_device">("server");
 
 
   useEffect(() => {
     let active = true;
     setDiagnosisGuidance(null);
     setDiagnosisGuidanceError("");
-    if (!result) return () => { active = false; };
+    if (!result || !result.predicted_class || result.uncertainty?.is_uncertain) return () => { active = false; };
 
     const guidanceLanguage = language === "ta" ? "ta" : "en";
     api<Knowledge>(`/knowledge/diseases/${encodeURIComponent(result.predicted_class)}?language=${guidanceLanguage}`)
@@ -984,89 +1086,11 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
 
   }
 
-  // Client-Side Canvas Feature Triage for Offline / On-Device Mode
-  async function runClientSideInference(imgFile: File): Promise<DiagnosisResult> {
-    const started = performance.now();
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 120;
-        canvas.height = 120;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, 120, 120);
-        const data = ctx.getImageData(0, 0, 120, 120).data;
-        let redDominance = 0;
-        let yellowDominance = 0;
-        let greenHealthy = 0;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i], g = data[i + 1], b = data[i + 2];
-          if (r > 130 && r > g * 1.2 && r > b * 1.3) redDominance++;
-          else if (r > 140 && g > 140 && b < 100) yellowDominance++;
-          else if (g > r && g > b) greenHealthy++;
-        }
-
-        const total = redDominance + yellowDominance + greenHealthy || 1;
-        let predicted = "Healthy";
-        let score = 0.70;
-        if (redDominance / total > 0.25) { predicted = "RedRot"; score = 0.78; }
-        else if (yellowDominance / total > 0.30) { predicted = "Rust"; score = 0.74; }
-
-        resolve({
-          status: "on_device_fallback",
-          predicted_class: predicted,
-          uncalibrated_score: score,
-          alternative_predictions: [
-            { disease_class: "Healthy", uncalibrated_score: 0.15 },
-            { disease_class: "Yellow", uncalibrated_score: 0.11 }
-          ],
-          model_version: "on_device_colorimetric_triage_v1",
-          processing_time_ms: Math.round(performance.now() - started),
-          explanation: "On-device preliminary colorimetric triage performed directly in your browser.",
-          warning: "On-device preview mode. Re-run with server connection for deep EfficientNetV2 + Grad-CAM++ verification.",
-          saved_to_history: false,
-          image_quality: {
-            is_acceptable: true,
-            blur_score: 85.0,
-            is_blurry: false,
-            brightness_score: 120.0,
-            lighting: "optimal",
-            contrast_score: 45.0,
-            resolution: `${img.naturalWidth}x${img.naturalHeight}`,
-            quality_warnings: []
-          },
-          uncertainty: {
-            is_uncertain: true,
-            predictive_entropy: 0.95,
-            margin_to_second: 0.55,
-            confidence_level: "low / uncertain",
-            reason: "Color-only screening cannot reliably distinguish sugarcane diseases."
-          }
-        });
-      };
-      img.src = URL.createObjectURL(imgFile);
-    });
-  }
-
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!file) return;
     setSubmitting(true);
     setError("");
-
-    if (inferenceMode === "on_device") {
-      try {
-        const localRes = await runClientSideInference(file);
-        setResult(localRes);
-      } catch {
-        setError("On-device screening failed.");
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
 
     const body = new FormData();
     body.append("file", file);
@@ -1091,23 +1115,6 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
           <h1>{t.diagnosis}</h1>
           <p><LocalText source="Photograph symptomatic leaf tissues for neural diagnosis and Grad-CAM++ attention heatmaps." /></p>
         </div>
-      </div>
-
-      <div className="mode-toggle">
-        <button
-          type="button"
-          className={inferenceMode === "server" ? "active" : ""}
-          onClick={() => setInferenceMode("server")}
-        >
-          <Cpu size={14} /> {t.serverInference}
-        </button>
-        <button
-          type="button"
-          className={inferenceMode === "on_device" ? "active" : ""}
-          onClick={() => setInferenceMode("on_device")}
-        >
-          <WifiOff size={14} /> {t.onDeviceInference}
-        </button>
       </div>
 
       <form className="diagnosis-form" onSubmit={(e) => void submit(e)}>
@@ -1146,11 +1153,15 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
                   : t.resultLabel}</span>
                 <h3 style={{ fontSize: "24px", margin: "4px 0", color: "#1e293b" }}>
                   {result.uncertainty?.is_uncertain
-                    ? `${localizedText(language, "Top model match:", "மாதிரியின் முதன்மை பொருத்தம்:")} ${diseaseLabel(result.predicted_class, language)}`
-                    : `${localizedText(language, "Possible model match:", "சாத்தியமான மாதிரி பொருத்தம்:")} ${diseaseLabel(result.predicted_class, language)}`}
+                    ? localizedText(language, "Unable to confidently assess this image", "இந்தப் படத்தை நம்பகமாக மதிப்பிட முடியவில்லை")
+                    : result.predicted_class
+                      ? `${localizedText(language, "Possible model match:", "சாத்தியமான மாதிரி பொருத்தம்:")} ${diseaseLabel(result.predicted_class, language)}`
+                      : localizedText(language, "Unable to assess this image", "இந்தப் படத்தை மதிப்பிட முடியவில்லை")}
                 </h3>
-                <p>{t.outputScore}: <strong>{(result.uncalibrated_score * 100).toFixed(1)}%</strong></p>
-                {result.status === "experimental" && (
+                {!result.uncertainty?.is_uncertain && result.uncalibrated_score !== null && (
+                  <p>{t.outputScore}: <strong>{(result.uncalibrated_score * 100).toFixed(1)}%</strong></p>
+                )}
+                {result.status === "experimental" && result.uncalibrated_score !== null && (
                   <>
                     <div className={`risk-band-pill ${scoreBand(result.uncalibrated_score)}`}>
                       {scoreBandLabel(scoreBand(result.uncalibrated_score), language)} {localizedText(language, "model score band", "மாதிரி மதிப்பெண் வகை")}
@@ -1163,8 +1174,10 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
               </div>
               <SpeechButton
                 text={result.uncertainty?.is_uncertain
-                  ? `${localizedText(language, "The model is uncertain. Its top match is", "மாதிரி முடிவு உறுதியற்றது. அதன் முதன்மை பொருத்தம்")} ${diseaseLabel(result.predicted_class, language)}. ${localizedText(language, "This is not a confirmed diagnosis.", "இது உறுதிப்படுத்தப்பட்ட நோய் கண்டறிதல் அல்ல.")}`
-                  : `${localizedText(language, "The model's possible match is", "மாதிரியின் சாத்தியமான பொருத்தம்")} ${diseaseLabel(result.predicted_class, language)}. ${text(language, "notConfirmed")}`}
+                  ? localizedText(language, "The image could not be assessed reliably. Upload a clear sugarcane leaf photo.", "படத்தை நம்பகமாக மதிப்பிட முடியவில்லை. தெளிவான கரும்பு இலைப் படத்தைப் பதிவேற்றவும்.")
+                  : result.predicted_class
+                    ? `${localizedText(language, "The model's possible match is", "மாதிரியின் சாத்தியமான பொருத்தம்")} ${diseaseLabel(result.predicted_class, language)}. ${text(language, "notConfirmed")}`
+                    : localizedText(language, "The image could not be assessed reliably.", "படத்தை நம்பகமாக மதிப்பிட முடியவில்லை.")}
                 lang={language}
               />
             </div>
@@ -1191,7 +1204,7 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
               </div>
             )}
 
-            {result.heatmap_base64 && (
+            {!result.uncertainty?.is_uncertain && result.heatmap_base64 && (
               <div className="gradcam-box">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <p className="field-label"><strong>{localizedText(language, "Area noticed by the model", "மாதிரி கவனித்த பகுதி")}</strong></p>
@@ -1220,7 +1233,7 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
               {text(language, "photoOnly")}
             </p>
 
-            <section className="settings-panel" aria-live="polite">
+            {!result.uncertainty?.is_uncertain && <section className="settings-panel" aria-live="polite">
               <h3>{result.uncertainty?.is_uncertain
                 ? localizedText(language, "Reference information for the top match", "முதன்மை பொருத்தத்திற்கான பொதுத் தகவல்")
                 : localizedText(language, "Possible cause and farm advice", "சாத்தியமான காரணம் மற்றும் விவசாய ஆலோசனை")}</h3>
@@ -1262,9 +1275,9 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
                   </p>
                 </>
               )}
-            </section>
+            </section>}
 
-            <details style={{ marginTop: "8px" }}>
+            {!result.uncertainty?.is_uncertain && <details style={{ marginTop: "8px" }}>
               <summary style={{ cursor: "pointer", fontWeight: "600", fontSize: "13px" }}>
                 {localizedText(language, "Other model matches", "பிற மாதிரி முடிவுகள்")}
               </summary>
@@ -1280,9 +1293,9 @@ function Diagnosis({ farms, t, language }: { farms: Farm[]; t: typeof copy.en; l
                   </div>
                 ))}
               </div>
-            </details>
+            </details>}
 
-            {!result.uncertainty?.is_uncertain && (
+            {!result.uncertainty?.is_uncertain && result.predicted_class && result.uncalibrated_score !== null && (
               <ModelBenchmarkComparison
                 module="leaf"
                 language={language}
@@ -1313,6 +1326,9 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
   const [riskModelStatus, setRiskModelStatus] = useState<"checking" | "experimental_enabled" | "disabled" | "unavailable">("checking");
   const [weather, setWeather] = useState<WeatherObservation | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherTrends, setWeatherTrends] = useState<WeatherTrends | null>(null);
+  const [weatherTrendsLoading, setWeatherTrendsLoading] = useState(false);
+  const [weatherTrendsError, setWeatherTrendsError] = useState("");
   const [guidanceCheckMessage, setGuidanceCheckMessage] = useState("");
   const [guidanceByDisease, setGuidanceByDisease] = useState<Record<string, {
     guidance?: WeatherGuidance;
@@ -1345,6 +1361,25 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
       .then((result) => { if (active) setWeather(result); })
       .catch(() => { if (active) setWeather({ status: "unavailable", provider: "Open-Meteo", cached: false, timestamp: null, message: "Weather could not be retrieved. Check internet access and try again." }); })
       .finally(() => { if (active) setWeatherLoading(false); });
+    return () => { active = false; };
+  }, [selectedFarm?.id, selectedFarm?.latitude, selectedFarm?.longitude]);
+
+  useEffect(() => {
+    let active = true;
+    setWeatherTrends(null);
+    setWeatherTrendsError("");
+    if (!selectedFarm || selectedFarm.latitude === null || selectedFarm.longitude === null) {
+      setWeatherTrendsLoading(false);
+      return () => { active = false; };
+    }
+
+    setWeatherTrendsLoading(true);
+    api<WeatherTrends>(`/weather/trends?farm_id=${selectedFarm.id}`)
+      .then((trends) => { if (active) setWeatherTrends(trends); })
+      .catch((e) => {
+        if (active) setWeatherTrendsError(e instanceof Error ? e.message : "Weather trends could not be loaded.");
+      })
+      .finally(() => { if (active) setWeatherTrendsLoading(false); });
     return () => { active = false; };
   }, [selectedFarm?.id, selectedFarm?.latitude, selectedFarm?.longitude]);
 
@@ -1470,26 +1505,6 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
       <div className="risk-split-layout">
         {/* LEFT COLUMN: Sticky options & farm conditions */}
         <div className="risk-left-sticky">
-          {riskModelStatus !== "experimental_enabled" ? (
-            <p className="form-error" role="status" style={{ marginBottom: "16px" }}>
-              <LocalText source={riskModelStatus === "checking"
-                ? "Checking per-disease environmental model availability…"
-                : riskModelStatus === "disabled"
-                  ? "No verified real-world training data is available, so disease-risk predictions are turned off. Synthetic demo data is not used for predictions. Weather readings below are for monitoring only."
-                  : "No trained per-disease environmental model artifact is available. Synthetic demo data is not used for predictions. Weather readings below are for monitoring only; no disease score has been generated."} />
-            </p>
-          ) : (
-            <div style={{ marginBottom: "16px", padding: "10px 14px", borderRadius: "8px", background: "#f0fdf4", border: "1px solid #86efac", display: "flex", alignItems: "center", gap: "8px", color: "#166534" }}>
-              <ShieldCheck size={18} />
-              <div style={{ fontSize: "12px" }}>
-                <strong>{localizedText(language, "Experimental XGBoost Risk Model Active", "சோதனை XGBoost மாதிரி செயல்படுகிறது")}</strong>
-                <p style={{ margin: "2px 0 0", color: "#14532d" }}>
-                  {localizedText(language, "Available disease-specific models screen current environmental conditions.", "கிடைக்கும் நோய்-குறிப்பிட்ட மாதிரிகள் தற்போதைய சுற்றுச்சூழல் நிலைகளை மதிப்பிடுகின்றன.")}
-                </p>
-              </div>
-            </div>
-          )}
-
           <label className="field-label" htmlFor="risk-farm" style={{ marginTop: 0 }}>{t.selectFarm}</label>
           <select
             id="risk-farm"
@@ -1623,14 +1638,12 @@ function RiskAssessment({ farms, t, language }: { farms: Farm[]; t: typeof copy.
 
         {/* RIGHT COLUMN: Risk results and on-demand disease-specific guidance */}
         <div className="risk-right-scrollable">
-          {riskResults.length === 0 && riskModelStatus === "unavailable" && (
-            <section className="risk-result-card">
-              <strong>{localizedText(language, "No verified disease models are available", "சரிபார்க்கப்பட்ட நோய் மாதிரிகள் இல்லை")}</strong>
-              <p className="field-hint">
-                {localizedText(language, "Weather readings can be monitored, but disease scores and percentages are not generated without trained per-disease models. No heuristic percentages are substituted.", "பயிற்சி பெற்ற நோய்-குறிப்பிட்ட மாதிரிகள் இல்லாமல் நோய் மதிப்பெண்கள் அல்லது சதவீதங்கள் உருவாக்கப்படாது. ஊக சதவீதங்கள் பயன்படுத்தப்படாது.")}
-              </p>
-            </section>
-          )}
+          <WeatherTrendChart
+            data={weatherTrends?.days ?? []}
+            loading={weatherTrendsLoading}
+            error={weatherTrendsError}
+            language={language}
+          />
 
           {Object.keys(guidanceByDisease).length > 0 && (
             <section className="risk-results-groups" aria-live="polite">
