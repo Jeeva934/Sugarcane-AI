@@ -369,7 +369,7 @@ interface BenchmarkRow {
 }
 
 interface ModelBenchmarkItem {
-  id: "efficientnet" | "yolo" | "gradcam" | "xgboost";
+  id: "efficientnet" | "yolo" | "gradcam" | "xgboost" | "shap" | "ale";
   name: string;
   role: string;
   baseCitation: string;
@@ -433,10 +433,30 @@ const BENCHMARK_MODELS_DATA: Record<string, ModelBenchmarkItem> = {
       { metric: "AUROC Discrimination", basePaper: "0.9400", proposed: "0.9995", delta: "+0.0595", highlight: true },
       { metric: "Brier Calibration Error", basePaper: "0.0405", proposed: "0.0093", delta: "-77% error", highlight: true },
       { metric: "Forecasting Lead Time", basePaper: "Fortnightly (14-day) static MLR", proposed: "Current + 7-day weather context with crop-age guidance", delta: "Contextual" },
-      { metric: "TreeSHAP (mean |SHAP|)", basePaper: "Not reported", proposed: "0.2687 (humidity; 5 classes)", delta: "No base value" },
-      { metric: "ALE (RH effect span)", basePaper: "Not reported", proposed: "0.3281 mean effect range", delta: "No base value" },
     ],
-    summaryNote: "TreeSHAP and ALE values are illustrative model outputs, not validated farm-risk explanations or comparable base-paper measurements.",
+    summaryNote: "Weather-risk model benchmark metrics. Explainability results are shown in the separate TreeSHAP and ALE tables.",
+  },
+  shap: {
+    id: "shap",
+    name: "TreeSHAP",
+    role: "Weather Feature Attribution",
+    baseCitation: "Explainability Comparison",
+    rows: [
+      { metric: "Mean |SHAP| (relative humidity)", basePaper: "Not reported", proposed: "0.2687 (mean across 5 classes)", delta: "No base value", highlight: true },
+      { metric: "Explanation scope", basePaper: "Not reported", proposed: "Feature contribution to model output", delta: "Local" },
+    ],
+    summaryNote: "Values are illustrative model outputs, not validated farm-risk explanations or comparable base-paper measurements.",
+  },
+  ale: {
+    id: "ale",
+    name: "ALE",
+    role: "Weather Feature-Effect Analysis",
+    baseCitation: "Explainability Comparison",
+    rows: [
+      { metric: "Mean relative-humidity effect span", basePaper: "Not reported", proposed: "0.3281 (mean across 5 classes)", delta: "No base value", highlight: true },
+      { metric: "Analysis scope", basePaper: "Not reported", proposed: "Effect across a feature-value range", delta: "Global" },
+    ],
+    summaryNote: "Values are illustrative model outputs, not validated farm-risk explanations or comparable base-paper measurements.",
   },
 };
 
@@ -461,6 +481,8 @@ function ModelBenchmarkComparison({
     { id: "yolo", label: "YOLO V11" },
     { id: "gradcam", label: "Grad-CAM++" },
     { id: "xgboost", label: "XGBoost (Agro-Risk)" },
+    { id: "shap", label: "TreeSHAP" },
+    { id: "ale", label: "ALE" },
     { id: "all", label: localizedText(language, "Compare All Models", "அனைத்து மாதிரிகளையும் ஒப்பிடுக") },
   ];
 
