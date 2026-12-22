@@ -432,9 +432,11 @@ const BENCHMARK_MODELS_DATA: Record<string, ModelBenchmarkItem> = {
       { metric: "F1-Score (%)", basePaper: "88.98%", proposed: "98.67%", delta: "+9.69%", highlight: true },
       { metric: "AUROC Discrimination", basePaper: "0.9400", proposed: "0.9995", delta: "+0.0595", highlight: true },
       { metric: "Brier Calibration Error", basePaper: "0.0405", proposed: "0.0093", delta: "-77% error", highlight: true },
-      { metric: "Forecasting Lead Time", basePaper: "Fortnightly (14-day) static MLR", proposed: "7-Day Continuous Microclimate + Gemini AI Grass Age", delta: "Proactive" },
+      { metric: "Forecasting Lead Time", basePaper: "Fortnightly (14-day) static MLR", proposed: "Current + 7-day weather context with crop-age guidance", delta: "Contextual" },
+      { metric: "TreeSHAP (mean |SHAP|)", basePaper: "Not reported", proposed: "0.2687 (humidity; 5 classes)", delta: "No base value" },
+      { metric: "ALE (RH effect span)", basePaper: "Not reported", proposed: "0.3281 mean effect range", delta: "No base value" },
     ],
-    summaryNote: "Per-disease gradient boosting with 18 rolling bioclimatic variables, TreeSHAP explainability, and crop phenology awareness.",
+    summaryNote: "TreeSHAP and ALE values are illustrative model outputs, not validated farm-risk explanations or comparable base-paper measurements.",
   },
 };
 
